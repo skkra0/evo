@@ -1,0 +1,298 @@
+package main
+
+import "testing"
+
+func TestBaseResourceCost(t *testing.T) {
+	baseGenes := Genes{
+		Aggression:       1,
+		Metabolism:       1,
+		InitialResources: 3,
+		Offspring:        1,
+		WaterPreference:  4,
+	}
+
+	t.Run("Cost increases with metabolism", func(t *testing.T) {
+		lastCost := 0.0
+		lastMetabolism := 0
+		for i := MinGene; i <= MaxGene; i++ {
+			genes := baseGenes
+			genes.Metabolism = i
+
+			got := genes.baseResourceCost()
+			if got < 0 {
+				t.Errorf("Cost %f was negative for genes %+v", got, genes)
+			}
+
+			if got <= lastCost {
+				t.Errorf("Cost %f did not increase with metabolism %d, lastCost %f, lastMetabolism %d", got, i, lastCost, lastMetabolism)
+			}
+
+			lastCost = got
+			lastMetabolism = i
+		}
+	})
+
+	t.Run("Cost increases with aggression", func(t *testing.T) {
+		lastCost := 0.0
+		lastAggr := 0
+		for i := MinGene; i <= MaxGene; i++ {
+			genes := baseGenes
+			genes.Aggression = i
+
+			got := genes.baseResourceCost()
+			if got < 0 {
+				t.Errorf("Cost %f was negative for genes %+v", got, genes)
+			}
+
+			if got <= lastCost {
+				t.Errorf("Cost %f did not increase with metabolism %d, lastCost %f, lastMetabolism %d", got, i, lastCost, lastAggr)
+			}
+
+			lastCost = got
+			lastAggr = i
+		}
+	})
+
+	t.Run("Cost increases faster for metabolism than aggression", func(t *testing.T) {
+		genes := baseGenes
+
+		for _, i := range []int{1, 4, 8} {
+			genes.Metabolism = i
+			genes.Aggression = i
+
+			genes.Metabolism++
+			metabolismCost := genes.baseResourceCost()
+			genes.Metabolism--
+			genes.Aggression++
+			aggressionCost := genes.baseResourceCost()
+			genes.Aggression--
+			if metabolismCost <= aggressionCost {
+				t.Fatalf("Cost does not increase faster for metabolism than aggression at %+v", genes)
+			}
+		}
+	})
+
+	t.Run("Max metabolism and min aggression cannot survive on one tile with max resources", func(t *testing.T) {
+		genes := baseGenes
+		genes.Aggression = MinGene
+		genes.Metabolism = MaxGene
+		got := genes.baseResourceCost()
+		if got < MaxResource {
+			t.Errorf("baseResourceCost %f was less than MaxResource for genes %+v", got, genes)
+		}
+	})
+
+	t.Run("Minimum metabolism and aggression survives on very low resources", func(t *testing.T) {
+		poorResourceShare := MinResource + 0.05*(MaxResource-MinResource)
+		genes := baseGenes
+		genes.Metabolism = MinGene
+		genes.Aggression = MinGene
+		got := genes.baseResourceCost()
+		if got >= poorResourceShare {
+			t.Errorf("1 metabolism / 1 aggression costs %f but should cost < %f, genes %+v", got, poorResourceShare, genes)
+		}
+	})
+}
+
+func floatsClose(a, b float64) bool {
+	const epsilon = 1e-9
+	diff := a - b
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= epsilon
+}
+
+func TestCurrentMaxHP(t *testing.T) {
+	baseGenes := Genes{
+		Aggression:       1,
+		Metabolism:       1,
+		InitialResources: 1,
+		Offspring:        1,
+		WaterPreference:  1,
+		MaxHPGrowth:      1,
+	}
+
+	t.Run("Current max HP is positive, increasing, and at most max HP", func(t *testing.T) {
+		genes := baseGenes
+		for _, maxHPGrowth := range []int{1, 5, 10, 15, 25, 40, 50} {
+			lastHP := -1.0
+			lastGrowth := -1.0
+			genes.MaxHPGrowth = maxHPGrowth
+			for growth := 0.0; growth <= 1.0; growth += 0.1 {
+				got := genes.currentMaxHP(growth)
+				if got <= 0 {
+					t.Fatalf("currentMaxHP(%f) = %f for genes %+v, want > 0", growth, got, genes)
+				}
+
+				if got <= lastHP {
+					t.Fatalf("currentMaxHP(%f) = %f, want > currentMaxHP(%f) = %f, genes %+v", growth, got, lastGrowth, lastHP, genes)
+				}
+
+				if got > genes.maxHP() {
+					t.Fatalf("currentMaxHP(%f) = %f for genes %+v, want <= MaxHP %f", growth, got, genes.MaxHPGrowth, genes.maxHP())
+				}
+
+				lastHP = got
+				lastGrowth = growth
+			}
+		}
+	})
+
+	t.Run("Max HP gains decrease as growth approaches adulthood", func(t *testing.T) {
+		genes := baseGenes
+		for _, maxHP := range []int{1, 5, 10, 15, 25, 40, 50} {
+			genes.MaxHPGrowth = maxHP
+
+			earlyGain := genes.currentMaxHP(0.2) - genes.currentMaxHP(0.1)
+			lateGain := genes.currentMaxHP(0.9) - genes.currentMaxHP(0.8)
+
+			if earlyGain <= 0 {
+				t.Fatalf("early HP gain was not positive: %f for genes %+v", earlyGain, genes)
+			}
+
+			if lateGain <= 0 {
+				t.Fatalf("late HP gain was not positive: %f for genes %+v", lateGain, genes)
+			}
+
+			if earlyGain <= lateGain {
+				t.Fatalf("currentMaxHP should grow faster early and taper late; early gain %f, late gain %f, genes %+v", earlyGain, lateGain, genes)
+			}
+		}
+	})
+
+	t.Run("Full growth results in max HP", func(t *testing.T) {
+		genes := baseGenes
+		for _, maxHPGrowth := range []int{1, 5, 10, 15, 25, 40, 50} {
+			genes.MaxHPGrowth = maxHPGrowth
+			got := genes.currentMaxHP(1.0)
+
+			if !floatsClose(got, genes.maxHP()) {
+				t.Fatalf("currentMaxHP %f should be equal to max HP %f for genes %+v", got, genes.maxHP(), genes)
+			}
+		}
+	})
+}
+
+func TestReproductionCost(t *testing.T) {
+	baseGenes := Genes{
+		Aggression:       1,
+		Metabolism:       1,
+		InitialResources: 1,
+		Offspring:        1,
+		WaterPreference:  1,
+		MaxHPGrowth:      50,
+	}
+
+	t.Run("Nutrition", func(t *testing.T) {
+		lastCost := 0.0
+		for initialResources := MinGene; initialResources <= MaxGene; initialResources++ {
+			genes := baseGenes
+			genes.InitialResources = initialResources
+			genes.Offspring = MinGene
+
+			got := genes.getReproductionCost().Nutrition
+
+			if got <= 0 {
+				t.Fatalf("nutrition reproduction cost %f was not positive for genes %+v", got, genes)
+			}
+
+			if got <= lastCost {
+				t.Fatalf("nutrition reproduction cost %f did not increase with InitialResources %d, previous cost %f, genes %+v", got, initialResources, lastCost, genes)
+			}
+
+			lastCost = got
+		}
+
+		lastCost = 0.0
+		for offspring := MinGene; offspring <= MaxGene; offspring++ {
+			genes := baseGenes
+			genes.InitialResources = MinGene
+			genes.Offspring = offspring
+
+			got := genes.getReproductionCost().Nutrition
+
+			if got <= 0 {
+				t.Fatalf("nutrition reproduction cost %f was not positive for genes %+v", got, genes)
+			}
+
+			if got <= lastCost {
+				t.Fatalf("nutrition reproduction cost %f did not increase with Offspring %d, previous cost %f, genes %+v", got, offspring, lastCost, genes)
+			}
+
+			lastCost = got
+		}
+	})
+
+	t.Run("Water", func(t *testing.T) {
+		lastCost := 0.0
+		for initialResources := MinGene; initialResources <= MaxGene; initialResources++ {
+			genes := baseGenes
+			genes.InitialResources = initialResources
+			genes.Offspring = MinGene
+
+			got := genes.getReproductionCost().Water
+
+			if got <= 0 {
+				t.Fatalf("water reproduction cost %f was not positive for genes %+v", got, genes)
+			}
+
+			if got <= lastCost {
+				t.Fatalf("water reproduction cost %f did not increase with InitialResources %d, previous cost %f, genes %+v", got, initialResources, lastCost, genes)
+			}
+
+			lastCost = got
+		}
+
+		lastCost = 0.0
+		for offspring := MinGene; offspring <= MaxGene; offspring++ {
+			genes := baseGenes
+			genes.InitialResources = MinGene
+			genes.Offspring = offspring
+
+			got := genes.getReproductionCost().Water
+
+			if got <= 0 {
+				t.Fatalf("water reproduction cost %f was not positive for genes %+v", got, genes)
+			}
+
+			if got <= lastCost {
+				t.Fatalf("water reproduction cost %f did not increase with Offspring %d, previous cost %f, genes %+v", got, offspring, lastCost, genes)
+			}
+
+			lastCost = got
+		}
+	})
+
+	t.Run("HP", func(t *testing.T) {
+		lastCost := 0.0
+		lastInvestmentShare := 0.0
+		for _, tc := range []struct {
+			initialResources int
+			offspring        int
+		}{
+			{initialResources: 1, offspring: 1},
+			{initialResources: 2, offspring: 1},
+			{initialResources: 2, offspring: 2},
+			{initialResources: 4, offspring: 2},
+		} {
+			genes := baseGenes
+			genes.InitialResources = tc.initialResources
+			genes.Offspring = tc.offspring
+
+			investmentShare := float64(tc.initialResources*tc.offspring) / MaxResource
+			got := genes.getReproductionCost().HP
+
+			if got <= 0 {
+				t.Fatalf("HP reproduction cost %f was not positive for genes %+v", got, genes)
+			}
+
+			if investmentShare > lastInvestmentShare && got <= lastCost {
+				t.Fatalf("HP reproduction cost should increase with initialResources * offspring / MaxResource; got %f for share %f, previous cost %f for share %f, genes %+v", got, investmentShare, lastCost, lastInvestmentShare, genes)
+			}
+
+			lastCost = got
+			lastInvestmentShare = investmentShare
+		}
+	})
+}

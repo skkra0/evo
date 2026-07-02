@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/600.css";
+
+@theme {
+  /* -- Typography: Inter for UI, JetBrains Mono for numeric readouts -- */
+  --font-sans: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* -- Type scale: 1.25 (major third), 14px UI base for HUD density -- */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.5625rem;
+  --text-xl--line-height: 2rem;
+
+  /* -- Dark game-HUD surfaces (oklch, neutral-warm ramp) -- */
+  --color-surface-0: oklch(0.145 0.002 106);   /* page / scrim        */
+  --color-surface-1: oklch(0.205 0.004 106);   /* panel base          */
+  --color-surface-2: oklch(0.26 0.005 106);    /* raised / hover      */
+  --color-surface-3: oklch(0.32 0.006 106);    /* active / borders-on */
+
+  /* -- Ink -- */
+  --color-ink: oklch(0.985 0 0);
+  --color-ink-secondary: oklch(0.82 0.008 106);
+  --color-ink-muted: oklch(0.62 0.008 106);
+
+  /* -- Accent (evolved from the old #2f80ed, stepped for dark) -- */
+  --color-accent: #3987e5;
+  --color-accent-hover: #5598e7;
+  --color-accent-muted: oklch(0.45 0.12 258);
+
+  /* -- Semantic (status palette; icon+label always accompanies) -- */
+  --color-success: #0ca30c;
+  --color-warning: #fab219;
+  --color-danger: #d03b3b;
+
+  /* -- Radii: 12px panels, 8px controls -- */
+  --radius-control: 0.5rem;
+  --radius-panel: 0.75rem;
+
+  /* -- Layered panel shadow -- */
+  --shadow-panel:
+    0 0 0 1px oklch(1 0 0 / 0.08),
+    0 4px 12px oklch(0 0 0 / 0.35),
+    0 16px 40px oklch(0 0 0 / 0.3);
+}
+
+/* Translucent floating-panel treatment shared by all HUD chrome */
+@utility panel {
+  background: oklch(0.205 0.004 106 / 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  color: var(--color-ink);
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    background: var(--color-surface-0);
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* All numeric readouts align */
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button {
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  /* Number inputs: hide spinners, mono digits */
+  input[type="number"] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
