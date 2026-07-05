@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Dialog } from "bits-ui";
+  import { Accordion, Dialog } from "bits-ui";
   import { game, world, getPoint } from "$lib/store.svelte";
   import { sendJoin } from "$lib/ws";
   import { geneMeta, presets } from "../../presets";
@@ -104,45 +104,71 @@
       </div>
 
       <!-- Genes -->
-      <div class="mb-5 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-        {#each geneMeta as g (g.key)}
-          <div class="flex flex-col gap-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <label for="gene-{g.key}" class="text-xs font-medium text-ink-secondary">
-                {g.label}
-              </label>
-              <Input
-                id="gene-{g.key}"
-                type="number"
-                min={g.min}
-                max={g.max}
-                step="1"
-                class="h-7 w-14 px-2 text-center text-xs"
-                bind:value={
-                  () => genes[g.key],
-                  (v) => {
-                    genes[g.key] = Number(v);
-                    activePreset = null;
-                  }
-                }
-              />
+      <Accordion.Root type="single" class="mb-5">
+        <Accordion.Item
+          value="genes"
+          class="rounded-control border border-white/10 bg-surface-0/40"
+        >
+          <Accordion.Header>
+            <Accordion.Trigger
+              class="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-control p-3 text-left transition-colors hover:bg-surface-2"
+            >
+              <span class="text-xs font-medium text-ink-secondary">Gene values</span>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+                class="text-ink-muted transition-transform group-data-[state=open]:rotate-180"
+              >
+                <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </Accordion.Trigger>
+          </Accordion.Header>
+          <Accordion.Content>
+            <div class="grid grid-cols-1 gap-x-6 gap-y-4 p-3 pt-1 sm:grid-cols-2">
+              {#each geneMeta as g (g.key)}
+                <div class="flex flex-col gap-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="gene-{g.key}" class="text-xs font-medium text-ink-secondary">
+                      {g.label}
+                    </label>
+                    <Input
+                      id="gene-{g.key}"
+                      type="number"
+                      min={g.min}
+                      max={g.max}
+                      step="1"
+                      class="h-7 w-14 px-2 text-center text-xs"
+                      bind:value={
+                        () => genes[g.key],
+                        (v) => {
+                          genes[g.key] = Number(v);
+                          activePreset = null;
+                        }
+                      }
+                    />
+                  </div>
+                  <Slider
+                    min={g.min}
+                    max={g.max}
+                    aria-label={g.label}
+                    bind:value={
+                      () => genes[g.key],
+                      (v) => {
+                        genes[g.key] = v;
+                        activePreset = null;
+                      }
+                    }
+                  />
+                  <span class="text-2xs text-ink-muted">{g.hint}</span>
+                </div>
+              {/each}
             </div>
-            <Slider
-              min={g.min}
-              max={g.max}
-              aria-label={g.label}
-              bind:value={
-                () => genes[g.key],
-                (v) => {
-                  genes[g.key] = v;
-                  activePreset = null;
-                }
-              }
-            />
-            <span class="text-2xs text-ink-muted">{g.hint}</span>
-          </div>
-        {/each}
-      </div>
+          </Accordion.Content>
+        </Accordion.Item>
+      </Accordion.Root>
 
       <!-- Position -->
       <div class="mb-5 flex flex-col gap-2">

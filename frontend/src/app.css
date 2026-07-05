@@ -33,11 +33,11 @@
   --color-ink-secondary: oklch(0.82 0.008 106);
   --color-ink-muted: oklch(0.62 0.008 106);
 
-  /* -- Accent (evolved from the old #2f80ed, stepped for dark) -- */
-  --color-accent: #3987e5;
-  --color-accent-hover: #5598e7;
-  --color-accent-muted: oklch(0.45 0.12 258);
-
+/* -- Accent (darker reddish brown / rust, stepped for dark) -- */
+--color-accent: #a53f22;
+--color-accent-hover: #bf4f2e;
+--color-accent-muted: oklch(0.42 0.12 40);
+  
   /* -- Semantic (status palette; icon+label always accompanies) -- */
   --color-success: #0ca30c;
   --color-warning: #fab219;

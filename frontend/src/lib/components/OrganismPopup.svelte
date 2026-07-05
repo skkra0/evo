@@ -72,6 +72,13 @@
   </div>
 {/snippet}
 
+{#snippet stat(label: string, value: string)}
+  <div class="flex items-baseline gap-1.5">
+    <span class="text-2xs tracking-wide text-ink-muted uppercase">{label}</span>
+    <span class="font-mono text-xs text-ink">{value}</span>
+  </div>
+{/snippet}
+
 {#if selected}
   <div
     class="panel fixed z-30 w-72 p-4"
@@ -112,10 +119,10 @@
         {@render bar("Water", org.water, RESOURCE_MAX, WATER_COLOR)}
       </div>
 
-      <div class="mt-3 grid grid-cols-3 gap-x-3">
-        {@render row("Age", String(org.age))}
-        {@render row("Growth", fmt(org.growth))}
-        {@render row("Fertility", fmt(org.fertility))}
+      <div class="mt-3 flex items-baseline justify-between gap-3">
+        {@render stat("Age", String(org.age))}
+        {@render stat("Growth", fmt(org.growth))}
+        {@render stat("Fertility", fmt(org.fertility))}
       </div>
 
       {#if org.genes}
