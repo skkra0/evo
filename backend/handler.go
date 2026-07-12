@@ -11,6 +11,7 @@ type ActionType int
 
 const (
 	Join ActionType = iota
+	Predict
 )
 
 type Action interface {
@@ -38,6 +39,7 @@ func HandleClient(c *websocket.Conn, p PlayerID, worldID int) {
 		conn:     c,
 		readErr:  make(chan error, 1),
 		writeErr: make(chan error, 1),
+		replies:  make(chan any, 8),
 	}
 
 	initMsg := struct {

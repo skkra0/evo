@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 )
 
@@ -197,11 +196,7 @@ func (o Org) getUsableResource(share float64) float64 {
 
 func (o *Org) updateStats(input TickInput) {
 	rc := o.resourceCost()
-	fmt.Printf("rc %f\n", rc)
-	newNutr := min(MaxResource, max(0, o.Nutrition+o.getUsableResource(input.Share.Nutrition)-rc))
-	fmt.Printf("old %f new %f\n", o.Nutrition, newNutr)
-	o.Nutrition = newNutr
-
+	o.Nutrition = min(MaxResource, max(0, o.Nutrition+o.getUsableResource(input.Share.Nutrition)-rc))
 	o.Water = min(MaxResource, max(0, o.Water+o.getUsableResource(input.Share.Water)-rc))
 	o.Fertility = min(1, max(0, o.Fertility+o.getDeltaFertility()))
 	o.Growth = min(1, o.Growth+o.getDeltaGrowth(input.Tile.Water))

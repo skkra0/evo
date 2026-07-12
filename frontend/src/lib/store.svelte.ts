@@ -18,6 +18,11 @@ export const game = $state({
   picking: false,
   spawnAt: null as { x: number; y: number } | null,
 
+  /** Latest lineage-success estimate for the spawn dialog */
+  predictStatus: "idle" as PredictStatus,
+  predictRequestId: null as string | null,
+  predictResult: null as PredictResult | null,
+
   /** Tile under the cursor (canvas hover) */
   hover: null as {
     col: number;
@@ -88,4 +93,22 @@ export const selectOrganism = (id: number, owned: boolean) => {
 
 export const clearSelection = () => {
   game.selected = null;
+};
+
+export const beginPredict = (requestId: string) => {
+  game.predictRequestId = requestId;
+  game.predictStatus = "pending";
+};
+
+export const applyPredictResult = (result: PredictResult) => {
+  // Drop stale replies when the user has already requested a newer estimate.
+  if (result.requestId !== game.predictRequestId) return;
+  game.predictResult = result;
+  game.predictStatus = result.error ? "error" : "ready";
+};
+
+export const clearPredict = () => {
+  game.predictStatus = "idle";
+  game.predictRequestId = null;
+  game.predictResult = null;
 };

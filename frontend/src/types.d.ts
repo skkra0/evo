@@ -61,3 +61,27 @@ type PlayerView = {
   type: "player";
   ownedOrgs: OwnedOrg[];
 };
+
+/** Solo-lineage Monte Carlo estimate from the backend (action: 1). */
+type PredictResult = {
+  type: "predict";
+  requestId: string;
+  horizon: number;
+  trials: number;
+  lineagePersistence: number;
+  medianLivingAtEnd: number;
+  medianTicksToRepro: number | null;
+  neverReproRate: number;
+  error?: string;
+};
+
+type PredictPayload = {
+  stats: Genes;
+  x: number;
+  y: number;
+  horizon?: number;
+  trials?: number;
+  requestId: string;
+};
+
+type PredictStatus = "idle" | "pending" | "ready" | "error";

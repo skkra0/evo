@@ -21,6 +21,7 @@ type Player struct {
 	conn     *websocket.Conn
 	readErr  chan error
 	writeErr chan error
+	replies  chan any // replies are request/response messages (e.g. predict). The update loop is the sole writer.
 }
 
 type GameState struct {

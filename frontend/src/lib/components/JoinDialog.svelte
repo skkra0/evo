@@ -1,9 +1,10 @@
 <script lang="ts">
   import { Accordion, Dialog } from "bits-ui";
-  import { game, world, getPoint } from "$lib/store.svelte";
-  import { sendJoin } from "$lib/ws";
+  import { game, world, getPoint, beginPredict, clearPredict } from "$lib/store.svelte";
+  import { sendJoin, sendPredict } from "$lib/ws";
   import { geneMeta, presets } from "../../presets";
   import { fmt } from "$lib/utils";
+  import { computeHabitatFit } from "$lib/habitatFit";
   import Button from "./ui/Button.svelte";
   import Input from "./ui/Input.svelte";
   import Slider from "./ui/Slider.svelte";
@@ -26,6 +27,48 @@
   const tile = $derived(
     spawnX !== null && spawnY !== null ? getPoint(spawnY, spawnX) : undefined,
   );
+
+  const habitat = $derived(tile ? computeHabitatFit(genes, tile) : null);
+
+  const positionValid = $derived(
+    spawnX !== null &&
+      spawnY !== null &&
+      spawnX >= 0 &&
+      spawnY >= 0 &&
+      spawnX < world.cols &&
+      spawnY < world.rows,
+  );
+
+  // Debounced lineage prediction when genes or tile change.
+  $effect(() => {
+    const g = genes;
+    const x = spawnX;
+    const y = spawnY;
+    const open = game.joinOpen;
+    const connected = game.connection === "open";
+
+    if (!open || !connected || x === null || y === null || !positionValid) {
+      return;
+    }
+
+    // Snapshot genes for the request so the timeout sees stable values.
+    const stats = {
+      aggression: g.aggression,
+      initialResources: g.initialResources,
+      metabolism: g.metabolism,
+      maxHPGrowth: g.maxHPGrowth,
+      offspring: g.offspring,
+      waterPreference: g.waterPreference,
+    };
+
+    const timer = setTimeout(() => {
+      const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      beginPredict(requestId);
+      sendPredict({ stats, x, y, requestId });
+    }, 200);
+
+    return () => clearTimeout(timer);
+  });
 
   const applyPreset = (name: string) => {
     genes = { ...presets[name] };
@@ -58,8 +101,37 @@
     }
     error = null;
     sendJoin({ stats: $state.snapshot(genes), x: spawnX, y: spawnY });
+    clearPredict();
     game.joinOpen = false;
     game.spawnAt = null;
+  };
+
+  const persistencePct = $derived(
+    game.predictResult ? Math.round(game.predictResult.lineagePersistence * 100) : null,
+  );
+
+  const persistenceTone = $derived.by(() => {
+    if (persistencePct === null) return "muted";
+    if (persistencePct < 25) return "danger";
+    if (persistencePct < 60) return "warning";
+    return "success";
+  });
+
+  const chipClass = (tone: "good" | "ok" | "poor" | "surplus" | "tight" | "deficit" | "likely" | "risky" | "unlikely") => {
+    switch (tone) {
+      case "good":
+      case "surplus":
+      case "likely":
+        return "border-success/40 bg-success/10 text-success";
+      case "ok":
+      case "tight":
+      case "risky":
+        return "border-warning/40 bg-warning/10 text-warning";
+      case "poor":
+      case "deficit":
+      case "unlikely":
+        return "border-danger/40 bg-danger/10 text-danger";
+    }
   };
 </script>
 
@@ -194,6 +266,85 @@
           <span class="font-mono text-2xs text-ink-muted">
             tile ({spawnX}, {spawnY}) · nutrition {fmt(tile.nutrition)} · water {fmt(tile.water)}
           </span>
+        {/if}
+      </div>
+
+      <!-- Habitat diagnostics + lineage estimate -->
+      <div class="mb-5 rounded-control border border-white/10 bg-surface-0/40 p-3">
+        <div class="mb-2 text-xs font-medium text-ink-secondary">Terrain fit</div>
+        {#if !tile || !habitat}
+          <p class="text-2xs text-ink-muted">Pick a tile to estimate lineage success on that terrain.</p>
+        {:else}
+          <div class="mb-3 flex flex-wrap gap-1.5">
+            <span class="rounded-full border px-2 py-0.5 text-2xs {chipClass(habitat.waterMatch)}">
+              Water: {habitat.waterMatch}
+            </span>
+            <span class="rounded-full border px-2 py-0.5 text-2xs {chipClass(habitat.energyLabel)}">
+              Energy: {habitat.energyLabel}
+              <span class="opacity-70">
+                (adult {habitat.energyAdult >= 0 ? "+" : ""}{fmt(habitat.energyAdult, 2)})
+              </span>
+            </span>
+            <span class="rounded-full border px-2 py-0.5 text-2xs {chipClass(habitat.lifecycle)}">
+              Lifecycle: {habitat.lifecycle}
+            </span>
+          </div>
+          <p class="mb-3 text-2xs text-ink-muted">{habitat.lifecycleHint}</p>
+
+          <div class="border-t border-white/10 pt-3">
+            {#if game.predictStatus === "pending" || (game.predictStatus === "ready" && game.predictResult)}
+              <div class="flex items-end justify-between gap-3">
+                <div>
+                  <div class="text-2xs text-ink-muted">Lineage success</div>
+                  {#if game.predictStatus === "pending" && !game.predictResult}
+                    <div class="mt-1 text-sm text-ink-muted">Estimating…</div>
+                  {:else if game.predictResult?.error}
+                    <div class="mt-1 text-sm text-danger">{game.predictResult.error}</div>
+                  {:else if persistencePct !== null}
+                    <div
+                      class="mt-0.5 text-3xl font-semibold tabular-nums
+                        {persistenceTone === 'danger'
+                        ? 'text-danger'
+                        : persistenceTone === 'warning'
+                          ? 'text-warning'
+                          : 'text-success'}"
+                    >
+                      {persistencePct}%
+                      {#if game.predictStatus === "pending"}
+                        <span class="ml-1 text-xs font-normal text-ink-muted">updating…</span>
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+                {#if game.predictResult && !game.predictResult.error}
+                  <div class="text-right font-mono text-2xs text-ink-muted">
+                    <div>
+                      median living {fmt(game.predictResult.medianLivingAtEnd, 1)}
+                    </div>
+                    <div>
+                      first repro
+                      {game.predictResult.medianTicksToRepro != null
+                        ? `~${game.predictResult.medianTicksToRepro} ticks`
+                        : "never"}
+                    </div>
+                    <div>
+                      never repro {Math.round(game.predictResult.neverReproRate * 100)}%
+                    </div>
+                  </div>
+                {/if}
+              </div>
+              {#if game.predictResult && !game.predictResult.error}
+                <p class="mt-2 text-2xs text-ink-muted">
+                  Chance this lineage still has living members after {game.predictResult.horizon} ticks
+                  (solo terrain, {game.predictResult.trials} trials). Ignores other organisms.
+                </p>
+              {/if}
+            {:else if game.predictStatus === "error"}
+              <p class="text-2xs text-danger">{game.predictResult?.error ?? "Estimate failed."}</p>
+            {:else}
+              <p class="text-2xs text-ink-muted">Estimating lineage success…</p>
+            {/if}
+          </div>
         {/if}
       </div>
 

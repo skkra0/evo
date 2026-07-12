@@ -27,21 +27,29 @@ func (p Player) update() {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		<-ticker.C
-		wv := game.worlds[p.worldID].latestView.Load()
-		if wv == nil {
-			continue
-		}
-		p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		err := p.conn.WritePreparedMessage(wv.sharedView)
-		if err != nil {
-			handleWriteErr(err)
-			return
-		}
-		err = p.conn.WriteJSON(wv.GetPlayerView(p.PlayerID))
-		if err != nil {
-			handleWriteErr(err)
-			return
+		select {
+		case <-ticker.C:
+			wv := game.worlds[p.worldID].latestView.Load()
+			if wv == nil {
+				continue
+			}
+			p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			err := p.conn.WritePreparedMessage(wv.sharedView)
+			if err != nil {
+				handleWriteErr(err)
+				return
+			}
+			err = p.conn.WriteJSON(wv.GetPlayerView(p.PlayerID))
+			if err != nil {
+				handleWriteErr(err)
+				return
+			}
+		case reply := <-p.replies:
+			p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := p.conn.WriteJSON(reply); err != nil {
+				handleWriteErr(err)
+				return
+			}
 		}
 	}
 }
@@ -52,7 +60,6 @@ func (p Player) handleMessage(data []byte) error {
 		return err
 	}
 
-	var action Action
 	switch msg.Action {
 	case Join:
 		var ja JoinAction
@@ -61,12 +68,23 @@ func (p Player) handleMessage(data []byte) error {
 		}
 		ja.PID = p.PlayerID
 		log.Printf("join action: %+v", ja)
-		action = ja
+		game.worlds[p.worldID].actions <- ja
+		return nil
+	case Predict:
+		var payload PredictPayload
+		if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+			return err
+		}
+		result := RunPredict(game.worlds[p.worldID].Resources, payload)
+		select {
+		case p.replies <- result:
+		default:
+			log.Printf("predict reply dropped for player %d (queue full)", p.PlayerID)
+		}
+		return nil
 	default:
 		return errors.New("invalid action")
 	}
-	game.worlds[p.worldID].actions <- action
-	return nil
 }
 
 func (p Player) readLoop() error {

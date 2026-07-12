@@ -1,4 +1,10 @@
-import { game, initWorld, updateFromServer, type JoinPayload } from "./store.svelte";
+import {
+  game,
+  initWorld,
+  updateFromServer,
+  applyPredictResult,
+  type JoinPayload,
+} from "./store.svelte";
 
 const WS_URL: string =
   (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://localhost:8080";
@@ -44,6 +50,8 @@ export const connect = (handlers: WsHandlers) => {
         handlers.onOrgs(player.ownedOrgs, pendingShared.orgs);
         pendingShared = null;
       }
+    } else if (msg.type === "predict") {
+      applyPredictResult(msg as PredictResult);
     } else {
       console.error("unexpected message", msg);
     }
@@ -58,4 +66,8 @@ export const connect = (handlers: WsHandlers) => {
 
 export const sendJoin = (payload: JoinPayload) => {
   socket?.send(JSON.stringify({ action: 0, payload }));
+};
+
+export const sendPredict = (payload: PredictPayload) => {
+  socket?.send(JSON.stringify({ action: 1, payload }));
 };
