@@ -4,7 +4,7 @@ import (
 	"math"
 )
 
-const maxLowHP = 10.0
+const maxLowHP = 8.0
 
 type ResourceMult int
 
@@ -159,6 +159,10 @@ func (o Org) metabolismRate() float64 {
 	return max(0.25, float64(o.Genes.Metabolism)/3.0)
 }
 
+func (o Org) effectiveMetabolismRate() float64 {
+	return o.metabolismRate() * o.Genes.metabolismDampening()
+}
+
 func (o Org) getDeltaHP(tile Resources) float64 {
 	hpStep := min(20.0, max(0.25, float64(o.Genes.MaxHPGrowth)/40.0))
 	dHP := o.getResourceBonus(hpStep * o.metabolismRate())
@@ -170,14 +174,14 @@ func (o Org) getDeltaHP(tile Resources) float64 {
 }
 
 func (o Org) getDeltaGrowth(tileWater float64) float64 {
-	bonus := o.getResourceBonus(0.2) * o.metabolismRate()
+	bonus := o.getResourceBonus(0.2) * o.effectiveMetabolismRate()
 	return max(0, bonus-o.waterPreferenceStress(tileWater)*0.1)
 }
 
 func (o Org) getDeltaFertility() float64 {
 	resourceMult := max(0, o.getResourceBonus(1))
 	initialCost := math.Sqrt(float64(o.Genes.InitialResources))
-	return (0.02 + resourceMult*0.1) * o.metabolismRate() / initialCost
+	return (0.02 + resourceMult*0.1) * o.effectiveMetabolismRate() / initialCost
 }
 
 func (o Org) resourceCost() float64 {
@@ -185,13 +189,12 @@ func (o Org) resourceCost() float64 {
 	if currentMaxHP := o.CurrentMaxHP(); currentMaxHP <= maxLowHP {
 		discount := 0.5 * (maxLowHP - currentMaxHP) / maxLowHP
 		return max(0.3, cost*(1-discount))
-	} else {
-		return cost + (currentMaxHP-maxLowHP)*0.1
 	}
+	return cost
 }
 
 func (o Org) getUsableResource(share float64) float64 {
-	return min(float64(o.Genes.Metabolism), share)
+	return min(float64(o.Genes.Metabolism)*o.Genes.metabolismDampening(), share)
 }
 
 func (o *Org) updateStats(input TickInput) {

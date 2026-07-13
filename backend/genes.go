@@ -27,7 +27,7 @@ type Genes struct {
 	// HPGrowthMult  int `json:"hpGrowthMult"`     // Commented out until it has a clear tradeoff.
 	InitialResources int `json:"initialResources"` // Initial water and nutrition of offspring
 	Metabolism       int `json:"metabolism"`       // Base resource consumption rate
-	MaxHPGrowth      int `json:"maxHPGrowth"`      // durability at the cost of higher consumption
+	MaxHPGrowth      int `json:"maxHPGrowth"`      // durability via slower effective metabolism
 	Offspring        int `json:"offspring"`        // Number of offspring to produce
 	WaterPreference  int `json:"waterPreference"`  // Preferred tile water level
 }
@@ -77,8 +77,14 @@ func (g Genes) mutate(parent int) int {
 	return max(1, parent+delta)
 }
 
+// metabolismDampening scales effective metabolism down as MaxHPGrowth rises:
+// 1.0 at MaxHPGrowth<=1, linearly down to 0.5 at MaxHPGrowth=20, clamped beyond.
+func (g Genes) metabolismDampening() float64 {
+	return min(1.0, max(0.5, 1.0-0.5*(float64(g.MaxHPGrowth)-1.0)/19.0))
+}
+
 func (g Genes) baseResourceCost() float64 {
-	return float64(g.Metabolism) + float64(g.Aggression)*0.2
+	return float64(g.Metabolism)*g.metabolismDampening() + float64(g.Aggression)*0.2
 }
 
 func (g Genes) makeOffspringGenes() Genes {

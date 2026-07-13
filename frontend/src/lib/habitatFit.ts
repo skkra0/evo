@@ -5,7 +5,7 @@
 
 const MinResource = 1;
 const MaxResource = 10;
-const maxLowHP = 10;
+const maxLowHP = 8;
 
 export type HabitatFit = {
   waterMatch: "good" | "ok" | "poor";
@@ -28,8 +28,12 @@ const currentMaxHP = (maxHPGrowth: number, growth: number): number => {
   return MinResource + maxHPGrowth * ratio;
 };
 
+// 1.0 at maxHPGrowth<=1, linearly down to 0.5 at maxHPGrowth=20, clamped beyond.
+const metabolismDampening = (maxHPGrowth: number): number =>
+  Math.min(1, Math.max(0.5, 1 - 0.5 * (maxHPGrowth - 1) / 19));
+
 const baseResourceCost = (genes: Genes): number =>
-  genes.metabolism + genes.aggression * 0.2;
+  genes.metabolism * metabolismDampening(genes.maxHPGrowth) + genes.aggression * 0.2;
 
 const resourceCostAtGrowth = (genes: Genes, growth: number): number => {
   const cost = baseResourceCost(genes);
@@ -38,7 +42,17 @@ const resourceCostAtGrowth = (genes: Genes, growth: number): number => {
     const discount = 0.5 * (maxLowHP - hp) / maxLowHP;
     return Math.max(0.3, cost * (1 - discount));
   }
-  return cost + (hp - maxLowHP) * 0.1;
+  return cost;
+};
+
+// Mirrors getResourceMult tiers in backend/organism.go.
+const resourceMult = (level: number): number => {
+  const pct = Math.min(1, Math.max(0, level / MaxResource));
+  if (pct <= 0) return -1;
+  if (pct < 0.2) return -0.6;
+  if (pct < 0.45) return 0;
+  if (pct < 0.7) return 0.6;
+  return 1;
 };
 
 const waterPreferenceStress = (tileWater: number, pref: number): number => {
@@ -49,9 +63,10 @@ const waterPreferenceStress = (tileWater: number, pref: number): number => {
 
 const energyMargin = (genes: Genes, tile: Point, growth: number): number => {
   const cost = resourceCostAtGrowth(genes, growth);
-  // Solo tile: full share. Usable capped by metabolism for each resource.
-  const nutrNet = Math.min(genes.metabolism, tile.nutrition) - cost;
-  const waterNet = Math.min(genes.metabolism, tile.water) - cost;
+  // Solo tile: full share. Usable capped by dampened metabolism for each resource.
+  const intakeCap = genes.metabolism * metabolismDampening(genes.maxHPGrowth);
+  const nutrNet = Math.min(intakeCap, tile.nutrition) - cost;
+  const waterNet = Math.min(intakeCap, tile.water) - cost;
   // Conservative: worst of the two resources drives starvation.
   return Math.min(nutrNet, waterNet);
 };
@@ -101,9 +116,15 @@ const sketchLifecycle = (
     };
   }
   // Fertility/growth scale with metabolism rate; very low met + high IR is slow.
-  const metabRate = Math.max(0.25, genes.metabolism / 3);
-  const fertPerTick = (0.02 + 0.1) * metabRate / Math.sqrt(genes.initialResources);
-  const growthPerTick = 0.2 * 0.6 * metabRate; // optimistic healthy bonus
+  const metabRate =
+    Math.max(0.25, genes.metabolism / 3) * metabolismDampening(genes.maxHPGrowth);
+  // Healthy steady state: viable orgs (this branch only runs when adultEnergy >= 0)
+  // bank resources toward MaxResource, so getResourceBonus ≈ nutMult + watMult at
+  // full = 2.0 (see getResourceBonus in organism.go).
+  const bonusFactor = resourceMult(MaxResource) * 2; // = 2.0
+  const fertPerTick =
+    (0.02 + bonusFactor * 0.1) * metabRate / Math.sqrt(genes.initialResources);
+  const growthPerTick = 0.2 * bonusFactor * metabRate;
   const ticksToAdult = Math.ceil(1 / Math.max(1e-6, growthPerTick));
   const ticksToFertile = Math.ceil(1 / Math.max(1e-6, fertPerTick));
   const ticksToReady = Math.max(ticksToAdult, ticksToFertile) + 5; // bank buffer

@@ -56,7 +56,7 @@ func TestRunPredictInvalidGenes(t *testing.T) {
 
 func TestRunPredictGoodFitHighPersistence(t *testing.T) {
 	// Rich tiles, balanced genes (met covers adult upkeep), water preference matches.
-	// High MaxHPGrowth inflates upkeep past solo intake — keep it modest.
+	// High MaxHPGrowth dampens effective metabolism (slow growth/fertility) — keep it modest.
 	res := uniformResources(8, 8, 9, 5)
 	genes := Genes{
 		Metabolism:       3,

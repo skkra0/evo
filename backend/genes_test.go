@@ -72,6 +72,27 @@ func TestBaseResourceCost(t *testing.T) {
 		}
 	})
 
+	t.Run("Cost decreases as maxHPGrowth rises", func(t *testing.T) {
+		genes := baseGenes
+		genes.Metabolism = 8
+
+		lastCost := 0.0
+		for _, hp := range []int{1, 5, 10, 15, 20} {
+			genes.MaxHPGrowth = hp
+			got := genes.baseResourceCost()
+			if lastCost != 0 && got >= lastCost {
+				t.Errorf("Cost %f did not decrease with maxHPGrowth %d, lastCost %f", got, hp, lastCost)
+			}
+			lastCost = got
+		}
+
+		genes.MaxHPGrowth = 20
+		want := 8*0.5 + float64(genes.Aggression)*0.2
+		if got := genes.baseResourceCost(); !floatsClose(got, want) {
+			t.Errorf("Cost at maxHPGrowth 20 was %f, want %f (half metabolism)", got, want)
+		}
+	})
+
 	t.Run("Max metabolism and min aggression cannot survive on one tile with max resources", func(t *testing.T) {
 		genes := baseGenes
 		genes.Aggression = MinGene
