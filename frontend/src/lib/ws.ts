@@ -5,9 +5,13 @@ import {
   applyPredictResult,
   type JoinPayload,
 } from "./store.svelte";
+import { decodePlayer, decodeShared, msgTypeOf } from "./binaryCodec";
 
 const WS_URL: string =
   (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://localhost:8080";
+
+const MSG_SHARED = 1;
+const MSG_PLAYER = 2;
 
 export type WsHandlers = {
   /** Fires once terrain arrives (again after a reconnect). */
@@ -22,6 +26,7 @@ export const connect = (handlers: WsHandlers) => {
   game.connection = "connecting";
 
   const ws = new WebSocket(WS_URL);
+  ws.binaryType = "arraybuffer";
   socket = ws;
 
   let initialized = false;
@@ -32,29 +37,57 @@ export const connect = (handlers: WsHandlers) => {
   };
 
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    // First message is JSON init; predict replies stay JSON text.
+    if (typeof e.data === "string") {
+      const msg = JSON.parse(e.data);
 
-    if (!initialized) {
-      initialized = true;
-      initWorld(msg.resources as Point[][]);
-      handlers.onWorldInit(msg.resources as Point[][]);
+      if (!initialized) {
+        initialized = true;
+        initWorld(msg.resources as Point[][]);
+        handlers.onWorldInit(msg.resources as Point[][]);
+        return;
+      }
+
+      if (msg.type === "predict") {
+        applyPredictResult(msg as PredictResult);
+      } else {
+        console.error("unexpected text message", msg);
+      }
       return;
     }
 
-    if (msg.type === "shared") {
-      pendingShared = msg as SharedView;
-    } else if (msg.type === "player") {
-      if (pendingShared) {
-        const player = msg as PlayerView;
-        updateFromServer(pendingShared, player);
-        handlers.onOrgs(player.ownedOrgs, pendingShared.orgs);
+    if (!initialized) {
+      console.error("unexpected binary before world init");
+      return;
+    }
+
+    const buf = e.data as ArrayBuffer;
+    const kind = msgTypeOf(buf);
+
+    if (kind === MSG_SHARED) {
+      try {
+        pendingShared = decodeShared(buf);
+      } catch (err) {
+        console.error("decode shared", err);
         pendingShared = null;
       }
-    } else if (msg.type === "predict") {
-      applyPredictResult(msg as PredictResult);
-    } else {
-      console.error("unexpected message", msg);
+      return;
     }
+
+    if (kind === MSG_PLAYER) {
+      if (!pendingShared) return;
+      try {
+        const player = decodePlayer(buf);
+        const ownedOrgs = updateFromServer(pendingShared, player.owned);
+        handlers.onOrgs(ownedOrgs, pendingShared.orgs);
+      } catch (err) {
+        console.error("decode player", err);
+      }
+      pendingShared = null;
+      return;
+    }
+
+    console.error("unexpected binary msgType", kind);
   };
 
   ws.onclose = () => {

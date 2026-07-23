@@ -48,8 +48,9 @@ func clampPredictParams(horizon, trials int) (int, int) {
 	if trials <= 0 {
 		trials = defaultPredictTrials
 	}
-	horizon = max(minPredictHorizon, min(maxPredictHorizon, horizon))
-	trials = max(minPredictTrials, min(maxPredictTrials, trials))
+
+	horizon = clampInt(horizon, minPredictHorizon, maxPredictHorizon)
+	trials = clampInt(trials, minPredictTrials, maxPredictTrials)
 	return horizon, trials
 }
 
@@ -74,7 +75,7 @@ func RunPredict(resources [][]Resources, payload PredictPayload) PredictResult {
 		result.Error = "invalid coordinates"
 		return result
 	}
-	if err := payload.Stats.validate(); err != nil {
+	if err := payload.Stats.validateOnJoin(); err != nil {
 		result.Error = "invalid genes"
 		return result
 	}

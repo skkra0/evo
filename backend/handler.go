@@ -34,12 +34,12 @@ func HandleClient(c *websocket.Conn, p PlayerID, worldID int) {
 	}
 
 	player := Player{
-		PlayerID: p,
-		worldID:  worldID,
-		conn:     c,
-		readErr:  make(chan error, 1),
-		writeErr: make(chan error, 1),
-		replies:  make(chan any, 8),
+		PlayerID:    p,
+		worldID:     worldID,
+		conn:        c,
+		readErr:     make(chan error, 1),
+		writeErr:    make(chan error, 1),
+		predictions: make(chan any, 8),
 	}
 
 	initMsg := struct {

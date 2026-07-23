@@ -14,7 +14,7 @@ func TestBaseResourceCost(t *testing.T) {
 	t.Run("Cost increases with metabolism", func(t *testing.T) {
 		lastCost := 0.0
 		lastMetabolism := 0
-		for i := MinGene; i <= MaxGene; i++ {
+		for i := minGeneOnJoin("metabolism"); i <= maxGeneOnJoin("metabolism"); i++ {
 			genes := baseGenes
 			genes.Metabolism = i
 
@@ -35,7 +35,7 @@ func TestBaseResourceCost(t *testing.T) {
 	t.Run("Cost increases with aggression", func(t *testing.T) {
 		lastCost := 0.0
 		lastAggr := 0
-		for i := MinGene; i <= MaxGene; i++ {
+		for i := minGeneOnJoin("aggression"); i <= maxGeneOnJoin("aggression"); i++ {
 			genes := baseGenes
 			genes.Aggression = i
 
@@ -95,8 +95,8 @@ func TestBaseResourceCost(t *testing.T) {
 
 	t.Run("Max metabolism and min aggression cannot survive on one tile with max resources", func(t *testing.T) {
 		genes := baseGenes
-		genes.Aggression = MinGene
-		genes.Metabolism = MaxGene
+		genes.Aggression = minGeneOnJoin("aggression")
+		genes.Metabolism = maxGeneOnJoin("aggression")
 		got := genes.baseResourceCost()
 		if got < MaxResource {
 			t.Errorf("baseResourceCost %f was less than MaxResource for genes %+v", got, genes)
@@ -106,11 +106,11 @@ func TestBaseResourceCost(t *testing.T) {
 	t.Run("Minimum metabolism and aggression survives on very low resources", func(t *testing.T) {
 		poorResourceShare := MinResource + 0.05*(MaxResource-MinResource)
 		genes := baseGenes
-		genes.Metabolism = MinGene
-		genes.Aggression = MinGene
+		genes.Metabolism = minGeneOnJoin("metabolism")
+		genes.Aggression = minGeneOnJoin("aggression")
 		got := genes.baseResourceCost()
 		if got >= poorResourceShare {
-			t.Errorf("1 metabolism / 1 aggression costs %f but should cost < %f, genes %+v", got, poorResourceShare, genes)
+			t.Errorf("min metabolism / min aggression costs %f but should cost < %f, genes %+v", got, poorResourceShare, genes)
 		}
 	})
 }
@@ -207,10 +207,10 @@ func TestReproductionCost(t *testing.T) {
 
 	t.Run("Nutrition", func(t *testing.T) {
 		lastCost := 0.0
-		for initialResources := MinGene; initialResources <= MaxGene; initialResources++ {
+		for initialResources := minGeneOnJoin("initialResources"); initialResources <= maxGeneOnJoin("initialResources"); initialResources++ {
 			genes := baseGenes
 			genes.InitialResources = initialResources
-			genes.Offspring = MinGene
+			genes.Offspring = minGeneOnJoin("offspring")
 
 			got := genes.getReproductionCost().Nutrition
 
@@ -226,9 +226,9 @@ func TestReproductionCost(t *testing.T) {
 		}
 
 		lastCost = 0.0
-		for offspring := MinGene; offspring <= MaxGene; offspring++ {
+		for offspring := minGeneOnJoin("offspring"); offspring <= maxGeneOnJoin("offspring"); offspring++ {
 			genes := baseGenes
-			genes.InitialResources = MinGene
+			genes.InitialResources = minGeneOnJoin("initialResources")
 			genes.Offspring = offspring
 
 			got := genes.getReproductionCost().Nutrition
@@ -247,10 +247,10 @@ func TestReproductionCost(t *testing.T) {
 
 	t.Run("Water", func(t *testing.T) {
 		lastCost := 0.0
-		for initialResources := MinGene; initialResources <= MaxGene; initialResources++ {
+		for initialResources := minGeneOnJoin("initialResources"); initialResources <= maxGeneOnJoin("initialResources"); initialResources++ {
 			genes := baseGenes
 			genes.InitialResources = initialResources
-			genes.Offspring = MinGene
+			genes.Offspring = minGeneOnJoin("offspring")
 
 			got := genes.getReproductionCost().Water
 
@@ -266,9 +266,9 @@ func TestReproductionCost(t *testing.T) {
 		}
 
 		lastCost = 0.0
-		for offspring := MinGene; offspring <= MaxGene; offspring++ {
+		for offspring := minGeneOnJoin("offspring"); offspring <= maxGeneOnJoin("offspring"); offspring++ {
 			genes := baseGenes
-			genes.InitialResources = MinGene
+			genes.InitialResources = minGeneOnJoin("initialResources")
 			genes.Offspring = offspring
 
 			got := genes.getReproductionCost().Water

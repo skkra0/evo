@@ -12,16 +12,10 @@ type OrgID int
 type OrgIDSet map[OrgID]bool
 
 type OrgView struct {
-	ID        OrgID    `json:"id"`
-	PlayerID  PlayerID `json:"playerID"`
-	Nutrition float64  `json:"nutrition"`
-	Water     float64  `json:"water"`
-	HP        float64  `json:"hp"`
-	Growth    float64  `json:"growth"`
-	Fertility float64  `json:"fertility"`
-	Age       int      `json:"age"`
-	X         int      `json:"x"`
-	Y         int      `json:"y"`
+	ID       OrgID    `json:"id"`
+	PlayerID PlayerID `json:"playerID"`
+	X        int      `json:"x"`
+	Y        int      `json:"y"`
 }
 
 type Org struct {
@@ -53,21 +47,6 @@ type TickInput struct {
 	Tile  Resources
 }
 
-func (o Org) view() OrgView {
-	return OrgView{
-		ID:        o.ID,
-		PlayerID:  o.PlayerID,
-		Nutrition: o.Nutrition,
-		Water:     o.Water,
-		HP:        o.HP,
-		Growth:    o.Growth,
-		Fertility: o.Fertility,
-		Age:       o.Age,
-		X:         o.X,
-		Y:         o.Y,
-	}
-}
-
 func (o *Org) tick(input TickInput) (tr TickResult) {
 	o.Age++
 
@@ -85,6 +64,7 @@ func (o Org) CurrentMaxHP() float64 {
 	return o.Genes.currentMaxHP(o.Growth)
 }
 
+// The point at which
 func (o Org) maxAge() int {
 	return 6 + o.Genes.MaxHPGrowth*2
 }
@@ -160,11 +140,11 @@ func (o Org) metabolismRate() float64 {
 }
 
 func (o Org) effectiveMetabolismRate() float64 {
-	return o.metabolismRate() * o.Genes.metabolismDampening()
+	return o.metabolismRate() * o.Genes.metabolismDamper()
 }
 
 func (o Org) getDeltaHP(tile Resources) float64 {
-	hpStep := min(20.0, max(0.25, float64(o.Genes.MaxHPGrowth)/40.0))
+	hpStep := clampFloat64(float64(o.Genes.MaxHPGrowth)/40.0, 0.25, 20.0)
 	dHP := o.getResourceBonus(hpStep * o.metabolismRate())
 	dHP -= o.waterPreferenceStress(tile.Water) * hpStep
 	if dAge := o.Age - o.maxAge(); dAge > 0 {
@@ -194,7 +174,7 @@ func (o Org) resourceCost() float64 {
 }
 
 func (o Org) getUsableResource(share float64) float64 {
-	return min(float64(o.Genes.Metabolism)*o.Genes.metabolismDampening(), share)
+	return min(float64(o.Genes.Metabolism)*o.Genes.metabolismDamper(), share)
 }
 
 func (o *Org) updateStats(input TickInput) {

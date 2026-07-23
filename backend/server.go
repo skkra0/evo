@@ -10,18 +10,13 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-type PlayerView struct {
-	Type      string `json:"type"`
-	OwnedOrgs []Org  `json:"ownedOrgs"`
-}
-
 type Player struct {
-	PlayerID PlayerID
-	worldID  int
-	conn     *websocket.Conn
-	readErr  chan error
-	writeErr chan error
-	replies  chan any // replies are request/response messages (e.g. predict). The update loop is the sole writer.
+	PlayerID    PlayerID
+	worldID     int
+	conn        *websocket.Conn
+	readErr     chan error
+	writeErr    chan error
+	predictions chan any // predict request/response results. The update loop is the sole writer.
 }
 
 type GameState struct {

@@ -16,22 +16,33 @@ type OrgStats = {
   offspring: number;
 };
 
+/** Public org snapshot (shared wire / OrgView). */
 type Org = {
   id: number;
   playerID: number;
-  genes?: Genes;
-  nutrition: number;
-  water: number;
-  hp: number;
-  growth: number;
-  fertility: number;
-  age: number;
   x: number;
   y: number;
+  /** Present only on owned orgs (player extras). */
+  genes?: Genes;
+  hp?: number;
+  nutrition?: number;
+  water?: number;
+  growth?: number;
+  fertility?: number;
+  age?: number;
   orgStats?: OrgStats;
 };
 
-type OwnedOrg = Org & { genes: Genes; orgStats: OrgStats };
+type OwnedOrg = Org & {
+  genes: Genes;
+  hp: number;
+  nutrition: number;
+  water: number;
+  growth: number;
+  fertility: number;
+  age: number;
+  orgStats: OrgStats;
+};
 
 type Stats = {
   tick: number;
@@ -57,6 +68,7 @@ type SharedView = {
   stats: Stats;
 };
 
+/** @deprecated Tick player frame is binary extras-only; kept for docs/tools. */
 type PlayerView = {
   type: "player";
   ownedOrgs: OwnedOrg[];

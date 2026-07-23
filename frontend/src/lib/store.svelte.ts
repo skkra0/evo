@@ -58,7 +58,27 @@ export const initWorld = (points: Point[][]) => {
   game.worldReady = true;
 };
 
-export const updateFromServer = (shared: SharedView, player: PlayerView) => {
+/** Private fields for owned orgs (binary player frame). */
+export type OwnedExtra = {
+  id: number;
+  hp: number;
+  nutrition: number;
+  water: number;
+  growth: number;
+  fertility: number;
+  age: number;
+  genes: Genes;
+  orgStats: OrgStats;
+};
+
+/**
+ * Apply a shared snapshot + owned extras. Returns full owned org objects for the
+ * marker layer (public fields from shared, private detail from extras).
+ */
+export const updateFromServer = (
+  shared: SharedView,
+  ownedExtras: OwnedExtra[],
+): OwnedOrg[] => {
   game.tick = shared.tick;
   game.stats = shared.stats;
 
@@ -68,23 +88,39 @@ export const updateFromServer = (shared: SharedView, player: PlayerView) => {
     game.populationHistory.shift();
   }
 
-  if (player.ownedOrgs.length > 0) {
-    game.playerID = player.ownedOrgs[0].playerID;
-  }
+  const extraById = new Map(ownedExtras.map((e) => [e.id, e]));
+  const ownedOrgs: OwnedOrg[] = [];
 
   const seen = new Set<number>();
   for (const org of shared.orgs) {
-    orgs.set(org.id, org);
-    seen.add(org.id);
-  }
-  // Owned views are richer (genes, orgStats) — they win.
-  for (const org of player.ownedOrgs) {
-    orgs.set(org.id, org);
+    const extra = extraById.get(org.id);
+    if (extra) {
+      const full: OwnedOrg = {
+        id: org.id,
+        playerID: org.playerID,
+        x: org.x,
+        y: org.y,
+        hp: extra.hp,
+        nutrition: extra.nutrition,
+        water: extra.water,
+        growth: extra.growth,
+        fertility: extra.fertility,
+        age: extra.age,
+        genes: extra.genes,
+        orgStats: extra.orgStats,
+      };
+      orgs.set(org.id, full);
+      ownedOrgs.push(full);
+      if (game.playerID < 0) game.playerID = org.playerID;
+    } else {
+      orgs.set(org.id, org);
+    }
     seen.add(org.id);
   }
   for (const id of orgs.keys()) {
     if (!seen.has(id)) orgs.delete(id);
   }
+  return ownedOrgs;
 };
 
 export const selectOrganism = (id: number, owned: boolean) => {

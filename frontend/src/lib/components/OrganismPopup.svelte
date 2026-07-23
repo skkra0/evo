@@ -28,10 +28,12 @@
   const org = $derived(selected ? orgs.get(selected.id) : undefined);
   const tile = $derived(org ? getPoint(org.y, org.x) : undefined);
 
-  // Backend: maxHP = MinResource(1) + maxHPGrowth; only owned orgs carry genes.
+  // Backend: maxHP = MinResource(1) + maxHPGrowth; only owned orgs carry hp/genes.
   const maxHP = $derived(org?.genes ? 1 + org.genes.maxHPGrowth : undefined);
   const hpRatio = $derived(
-    org && maxHP ? Math.min(1, Math.max(0, org.hp / maxHP)) : undefined,
+    org?.hp !== undefined && maxHP
+      ? Math.min(1, Math.max(0, org.hp / maxHP))
+      : undefined,
   );
   const hpColor = $derived(
     hpRatio === undefined
@@ -62,13 +64,6 @@
       ></div>
     </div>
     <span class="w-12 shrink-0 text-right font-mono text-xs text-ink">{fmt(value)}</span>
-  </div>
-{/snippet}
-
-{#snippet row(label: string, value: string)}
-  <div class="flex items-baseline justify-between gap-3">
-    <span class="text-2xs tracking-wide text-ink-muted uppercase">{label}</span>
-    <span class="font-mono text-xs text-ink">{value}</span>
   </div>
 {/snippet}
 
@@ -110,20 +105,24 @@
       <p class="text-sm text-ink-secondary">This organism has died.</p>
     {:else}
       <div class="flex flex-col gap-1.5">
-        {#if maxHP !== undefined && hpColor}
+        {#if org.hp !== undefined && maxHP !== undefined && hpColor}
           {@render bar("HP", org.hp, maxHP, hpColor)}
-        {:else}
-          {@render row("HP", fmt(org.hp))}
         {/if}
-        {@render bar("Nutrition", org.nutrition, RESOURCE_MAX, NUTRITION_COLOR)}
-        {@render bar("Water", org.water, RESOURCE_MAX, WATER_COLOR)}
+        {#if org.nutrition !== undefined}
+          {@render bar("Nutrition", org.nutrition, RESOURCE_MAX, NUTRITION_COLOR)}
+        {/if}
+        {#if org.water !== undefined}
+          {@render bar("Water", org.water, RESOURCE_MAX, WATER_COLOR)}
+        {/if}
       </div>
 
-      <div class="mt-3 flex items-baseline justify-between gap-3">
-        {@render stat("Age", String(org.age))}
-        {@render stat("Growth", fmt(org.growth))}
-        {@render stat("Fertility", fmt(org.fertility))}
-      </div>
+      {#if org.age !== undefined && org.growth !== undefined && org.fertility !== undefined}
+        <div class="mt-3 flex items-baseline justify-between gap-3">
+          {@render stat("Age", String(org.age))}
+          {@render stat("Growth", fmt(org.growth))}
+          {@render stat("Fertility", fmt(org.fertility))}
+        </div>
+      {/if}
 
       {#if org.genes}
         <div class="mt-3 border-t border-white/10 pt-3">

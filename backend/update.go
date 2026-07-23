@@ -5,19 +5,9 @@ import (
 	"errors"
 	"log"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
-
-func (w WorldView) GetPlayerView(p PlayerID) PlayerView {
-	ownedOrgs := make([]Org, 0, len(w.orgsByPlayer[p]))
-	for id := range w.orgsByPlayer[p] {
-		ownedOrgs = append(ownedOrgs, w.orgs[id])
-	}
-
-	return PlayerView{
-		Type:      "player",
-		OwnedOrgs: ownedOrgs,
-	}
-}
 
 func (p Player) update() {
 	handleWriteErr := func(err error) {
@@ -39,14 +29,14 @@ func (p Player) update() {
 				handleWriteErr(err)
 				return
 			}
-			err = p.conn.WriteJSON(wv.GetPlayerView(p.PlayerID))
+			err = p.conn.WriteMessage(websocket.BinaryMessage, encodePlayer(wv, p.PlayerID))
 			if err != nil {
 				handleWriteErr(err)
 				return
 			}
-		case reply := <-p.replies:
-			p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := p.conn.WriteJSON(reply); err != nil {
+		case prediction := <-p.predictions:
+			p.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			if err := p.conn.WriteJSON(prediction); err != nil {
 				handleWriteErr(err)
 				return
 			}
@@ -76,12 +66,19 @@ func (p Player) handleMessage(data []byte) error {
 			return err
 		}
 		result := RunPredict(game.worlds[p.worldID].Resources, payload)
-		select {
-		case p.replies <- result:
-		default:
-			log.Printf("predict reply dropped for player %d (queue full)", p.PlayerID)
+		for {
+			select {
+			case p.predictions <- result:
+				return nil
+			default:
+				// Queue full, evict oldest
+				select {
+				case <-p.predictions:
+					log.Printf("stale predict reply dropped for player %d (queue full)", p.PlayerID)
+				default:
+				}
+			}
 		}
-		return nil
 	default:
 		return errors.New("invalid action")
 	}
