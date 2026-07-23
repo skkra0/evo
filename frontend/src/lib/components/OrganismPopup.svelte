@@ -76,7 +76,7 @@
 
 {#if selected}
   <div
-    class="panel fixed z-30 w-72 p-4"
+    class="panel fixed z-30 w-80 p-4"
     style="left: {left}px; top: {top}px"
     bind:clientWidth={width}
     bind:clientHeight={height}

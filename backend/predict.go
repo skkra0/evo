@@ -2,7 +2,6 @@ package main
 
 import (
 	"math"
-	"math/rand/v2"
 	"slices"
 	"sort"
 )
@@ -116,26 +115,8 @@ type trialOutcome struct {
 	firstReproTick int // 0 if never
 }
 
-type microWorld struct {
-	resources   [][]Resources
-	orgs        map[OrgID]Org
-	orgsByPoint map[Coord]OrgIDSet
-	nextOrgID   OrgID
-	width       int
-	height      int
-}
-
 func runPredictTrial(resources [][]Resources, genes Genes, x, y, horizon int) trialOutcome {
-	h := len(resources)
-	w := len(resources[0])
-	mw := microWorld{
-		resources:   resources,
-		orgs:        make(map[OrgID]Org),
-		orgsByPoint: make(map[Coord]OrgIDSet),
-		nextOrgID:   1,
-		width:       w,
-		height:      h,
-	}
+	mw := newBaseWorld(resources, 1)
 
 	founder := Org{
 		ID:        mw.nextOrgID,
@@ -155,7 +136,7 @@ func runPredictTrial(resources [][]Resources, genes Genes, x, y, horizon int) tr
 		if len(mw.orgs) == 0 {
 			break
 		}
-		newOrgs := mw.step()
+		newOrgs, _ := mw.step()
 		if firstRepro == 0 && len(newOrgs) > 0 {
 			firstRepro = tick
 		}
@@ -171,92 +152,6 @@ func runPredictTrial(resources [][]Resources, genes Genes, x, y, horizon int) tr
 		livingAtEnd:    len(mw.orgs),
 		firstReproTick: firstRepro,
 	}
-}
-
-func (mw *microWorld) placeOrg(o Org) {
-	mw.orgs[o.ID] = o
-	coord := Coord{X: o.X, Y: o.Y}
-	if mw.orgsByPoint[coord] == nil {
-		mw.orgsByPoint[coord] = make(OrgIDSet)
-	}
-	mw.orgsByPoint[coord][o.ID] = true
-}
-
-func (mw *microWorld) step() []Org {
-	shares := mw.getResourceShares()
-	newOrgs := make([]Org, 0)
-	for id, o := range mw.orgs {
-		input := TickInput{
-			Share: shares[id],
-			Tile:  mw.resources[o.Y][o.X],
-		}
-		tr := o.tick(input)
-		if len(tr.offspring) > 0 {
-			newOrgs = append(newOrgs, tr.offspring...)
-		}
-		if !tr.alive {
-			delete(mw.orgsByPoint[Coord{X: o.X, Y: o.Y}], id)
-			delete(mw.orgs, id)
-			continue
-		}
-		mw.orgs[id] = o
-	}
-	return newOrgs
-}
-
-func (mw *microWorld) getResourceShares() map[OrgID]Resources {
-	shares := make(map[OrgID]Resources)
-	for coord, idSet := range mw.orgsByPoint {
-		if len(idSet) == 0 {
-			continue
-		}
-		if len(idSet) == 1 {
-			for id := range idSet {
-				shares[id] = mw.resources[coord.Y][coord.X]
-			}
-			continue
-		}
-		totalWeight := 0.0
-		weightMap := make(map[OrgID]float64, len(idSet))
-		for id := range idSet {
-			weight := mw.orgs[id].getCompetitionWeight()
-			totalWeight += weight
-			weightMap[id] = weight
-		}
-		tile := mw.resources[coord.Y][coord.X]
-		for id := range idSet {
-			shares[id] = Resources{
-				Nutrition: tile.Nutrition * weightMap[id] / totalWeight,
-				Water:     tile.Water * weightMap[id] / totalWeight,
-			}
-		}
-	}
-	return shares
-}
-
-func (mw *microWorld) distributeOrg(o Org) {
-	coords := make([]Coord, 0, 8)
-	for x := o.X - 1; x <= o.X+1; x++ {
-		for y := o.Y - 1; y <= o.Y+1; y++ {
-			if x == o.X && y == o.Y {
-				continue
-			}
-			if x < 0 || x >= mw.width || y < 0 || y >= mw.height {
-				continue
-			}
-			coords = append(coords, Coord{X: x, Y: y})
-		}
-	}
-	if len(coords) == 0 {
-		// Edge case: 1×1 world — keep on parent tile.
-		coords = append(coords, Coord{X: o.X, Y: o.Y})
-	}
-	coord := coords[rand.IntN(len(coords))]
-	o.X = coord.X
-	o.Y = coord.Y
-	o.ID = mw.nextOrgID
-	mw.nextOrgID++
-	mw.placeOrg(o)
 }
 
 func medianInt(values []int) float64 {

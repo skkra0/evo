@@ -65,7 +65,7 @@ func (p Player) handleMessage(data []byte) error {
 		if err := json.Unmarshal(msg.Payload, &payload); err != nil {
 			return err
 		}
-		result := RunPredict(game.worlds[p.worldID].Resources, payload)
+		result := RunPredict(game.worlds[p.worldID].resources, payload)
 		for {
 			select {
 			case p.predictions <- result:

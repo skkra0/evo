@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"sync/atomic"
 	"time"
 
@@ -17,12 +16,9 @@ type Coord struct {
 }
 
 type World struct {
+	baseWorld
 	ID           int
 	currentTick  uint64
-	nextOrgID    OrgID
-	Resources    [][]Resources `json:"resources"`
-	orgs         map[OrgID]Org
-	orgsByPoint  map[Coord]OrgIDSet
 	orgsByPlayer map[PlayerID]OrgIDSet
 	actions      chan Action
 	latestView   atomic.Pointer[WorldView]
@@ -52,11 +48,8 @@ type TickStats struct {
 
 func NewWorld(ID int, worldWidth int, worldHeight int) World {
 	return World{
+		baseWorld:    newBaseWorld(generateResources(worldWidth, worldHeight), 0),
 		ID:           ID,
-		nextOrgID:    0,
-		Resources:    generateResources(worldWidth, worldHeight),
-		orgs:         map[OrgID]Org{},
-		orgsByPoint:  map[Coord]OrgIDSet{},
 		orgsByPlayer: map[PlayerID]OrgIDSet{},
 		actions:      make(chan Action),
 		latestView:   atomic.Pointer[WorldView]{},
@@ -68,36 +61,6 @@ type WorldView struct {
 	orgs         map[OrgID]Org
 	orgsByPlayer map[PlayerID]OrgIDSet
 	sharedView   *websocket.PreparedMessage
-}
-
-func (w *World) getResourceShares() map[OrgID]Resources {
-	shares := make(map[OrgID]Resources)
-	for coord, idSet := range w.orgsByPoint {
-		if len(idSet) == 0 {
-			continue
-		}
-		if len(idSet) == 1 {
-			for id := range idSet {
-				shares[id] = w.Resources[coord.Y][coord.X]
-			}
-			continue
-		}
-
-		totalWeight := 0.0
-		weightMap := make(map[OrgID]float64, len(idSet))
-		for id := range idSet {
-			weight := w.orgs[id].getCompetitionWeight()
-			totalWeight += weight
-			weightMap[id] = weight
-		}
-		for id := range idSet {
-			shares[id] = Resources{
-				Nutrition: w.Resources[coord.Y][coord.X].Nutrition * weightMap[id] / totalWeight,
-				Water:     w.Resources[coord.Y][coord.X].Water * weightMap[id] / totalWeight,
-			}
-		}
-	}
-	return shares
 }
 
 func (w *World) Run() {
@@ -127,42 +90,39 @@ func (w *World) tick() {
 	allTimeStats := &w.stats.AllTimeStats
 	avgGenes := &w.stats.TickStats.AvgGenes
 
-	newOrgs := make([]Org, 0)
-	resourceShares := w.getResourceShares()
-	for id, o := range w.orgs {
-		input := TickInput{
-			Share: resourceShares[id],
-			Tile:  w.Resources[o.Y][o.X],
-		}
-		var tr TickResult = o.tick(input)
+	newOrgs, deaths := w.step()
+	TickStats.AvgOffspring = float64(len(newOrgs))
 
-		if len(tr.offspring) > 0 {
-			newOrgs = append(newOrgs, tr.offspring...)
-			TickStats.AvgOffspring += float64(len(tr.offspring))
-		}
-		if !tr.alive {
-			delete(w.orgsByPoint[Coord{X: o.X, Y: o.Y}], id)
-			delete(w.orgsByPlayer[o.PlayerID], id)
-			delete(w.orgs, id)
+	for _, o := range deaths {
+		delete(w.orgsByPlayer[o.PlayerID], o.ID)
 
-			allTimeStats.AvgOffspring = (allTimeStats.AvgOffspring*float64(allTimeStats.DeathCount) + float64(o.OrgStats.Offspring)) / float64(allTimeStats.DeathCount+1)
-			allTimeStats.AvgLifespan = (allTimeStats.AvgLifespan*float64(allTimeStats.DeathCount) + float64(o.Age)) / float64(allTimeStats.DeathCount+1)
-			allTimeStats.DeathCount++
-			continue
-		} else {
-			w.orgs[id] = o
-			TickStats.OrgCount++
-			TickStats.AvgAge += float64(o.Age)
-			avgGenes.Aggression += float32(o.Genes.Aggression)
-			avgGenes.Metabolism += float32(o.Genes.Metabolism)
-			avgGenes.MaxHPGrowth += float32(o.Genes.MaxHPGrowth)
-			avgGenes.Offspring += float32(o.Genes.Offspring)
-			avgGenes.InitialResources += float32(o.Genes.InitialResources)
-			avgGenes.WaterPreference += float32(o.Genes.WaterPreference)
-		}
+		allTimeStats.AvgOffspring = (allTimeStats.AvgOffspring*float64(allTimeStats.DeathCount) + float64(o.OrgStats.Offspring)) / float64(allTimeStats.DeathCount+1)
+		allTimeStats.AvgLifespan = (allTimeStats.AvgLifespan*float64(allTimeStats.DeathCount) + float64(o.Age)) / float64(allTimeStats.DeathCount+1)
+		allTimeStats.DeathCount++
+	}
+
+	for _, o := range w.orgs {
+		TickStats.OrgCount++
+		TickStats.AvgAge += float64(o.Age)
+		avgGenes.Aggression += float32(o.Genes.Aggression)
+		avgGenes.Metabolism += float32(o.Genes.Metabolism)
+		avgGenes.MaxHPGrowth += float32(o.Genes.MaxHPGrowth)
+		avgGenes.Offspring += float32(o.Genes.Offspring)
+		avgGenes.InitialResources += float32(o.Genes.InitialResources)
+		avgGenes.WaterPreference += float32(o.Genes.WaterPreference)
 	}
 	for _, o := range newOrgs {
-		w.distributeOrg(o)
+		id := w.baseWorld.distributeOrg(o)
+		w.orgsByPlayer[o.PlayerID][id] = true
+
+		allTimeStats.OrgCount++
+		TickStats.OrgCount++
+		avgGenes.Aggression += float32(o.Genes.Aggression)
+		avgGenes.InitialResources += float32(o.Genes.InitialResources)
+		avgGenes.MaxHPGrowth += float32(o.Genes.MaxHPGrowth)
+		avgGenes.Metabolism += float32(o.Genes.Metabolism)
+		avgGenes.Offspring += float32(o.Genes.Offspring)
+		avgGenes.WaterPreference += float32(o.Genes.WaterPreference)
 	}
 
 	if TickStats.OrgCount > 0 {
@@ -200,7 +160,7 @@ func (w *World) getWorldView() WorldView {
 	sharedBytes := encodeShared(w)
 	sharedView, err := websocket.NewPreparedMessage(websocket.BinaryMessage, sharedBytes)
 	if err != nil {
-		panic(err) // TODO: improve handling
+		panic(err) // this should never happen
 	}
 
 	wv := WorldView{
@@ -218,50 +178,6 @@ func (w *World) getWorldView() WorldView {
 		}
 	}
 	return wv
-}
-
-func (w *World) distributeOrg(o Org) {
-	coords := make([]Coord, 0, 8)
-	for x := o.X - 1; x <= o.X+1; x++ {
-		for y := o.Y - 1; y <= o.Y+1; y++ {
-			if x == o.X && y == o.Y {
-				continue
-			}
-			if x < 0 || x >= len(w.Resources[0]) || y < 0 || y >= len(w.Resources) {
-				continue
-			}
-			coords = append(coords, Coord{X: x, Y: y})
-		}
-	}
-	coord := coords[rand.IntN(len(coords))]
-
-	o.X = coord.X
-	o.Y = coord.Y
-
-	// if len(w.orgsByPoint[coord]) > 0 {
-	// 	return
-	// }
-
-	var id = w.nextOrgID
-	w.nextOrgID++
-	o.ID = id
-	w.orgs[id] = o
-	w.orgsByPlayer[o.PlayerID][id] = true
-
-	if w.orgsByPoint[coord] == nil {
-		w.orgsByPoint[coord] = make(OrgIDSet)
-	}
-	w.orgsByPoint[coord][id] = true
-	w.stats.AllTimeStats.OrgCount++
-	tickStats := &w.stats.TickStats
-	tickStats.OrgCount++
-	avgGenes := &tickStats.AvgGenes
-	avgGenes.Aggression += float32(o.Genes.Aggression)
-	avgGenes.InitialResources += float32(o.Genes.InitialResources)
-	avgGenes.MaxHPGrowth += float32(o.Genes.MaxHPGrowth)
-	avgGenes.Metabolism += float32(o.Genes.Metabolism)
-	avgGenes.Offspring += float32(o.Genes.Offspring)
-	avgGenes.WaterPreference += float32(o.Genes.WaterPreference)
 }
 
 func (w *World) killOrgsByPlayer(p PlayerID) {

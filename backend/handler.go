@@ -45,7 +45,7 @@ func HandleClient(c *websocket.Conn, p PlayerID, worldID int) {
 	initMsg := struct {
 		Resources [][]Resources `json:"resources"`
 	}{
-		Resources: game.worlds[worldID].Resources,
+		Resources: game.worlds[worldID].resources,
 	}
 	if err := c.WriteJSON(initMsg); err != nil {
 		log.Printf("error %s sending world data to client", err)
