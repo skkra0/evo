@@ -3,6 +3,18 @@ type Point = {
   water: number;
 };
 
+type Coord = {
+  x: number;
+  y: number;
+};
+
+/** Per-tile organism counts by player, from the shared binary frame. */
+type TileOrgCounts = {
+  x: number;
+  y: number;
+  counts: Record<number, number>;
+};
+
 type Genes = {
   aggression: number;
   initialResources: number;
@@ -64,14 +76,21 @@ type Stats = {
 type SharedView = {
   type: "shared";
   tick: number;
-  orgs: Org[];
+  tiles: TileOrgCounts[];
   stats: Stats;
 };
 
-/** @deprecated Tick player frame is binary extras-only; kept for docs/tools. */
-type PlayerView = {
-  type: "player";
-  ownedOrgs: OwnedOrg[];
+/** Outbound follow request (action: 2). Coord null unfollows. */
+type FollowPayload = {
+  coord: Coord | null;
+  playerID: number;
+};
+
+/** Reply to a follow request, and later notice that the followed org died. */
+type FollowResult = {
+  type: "follow";
+  ok: boolean;
+  error?: string;
 };
 
 /** Solo-lineage Monte Carlo estimate from the backend (action: 1). */

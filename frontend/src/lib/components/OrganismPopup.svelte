@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { game, orgs, getPoint, clearSelection } from "$lib/store.svelte";
+  import { game, getPoint, clearFollow } from "$lib/store.svelte";
+  import { sendFollow } from "$lib/ws";
   import { geneMeta } from "../../presets";
   import { fmt } from "$lib/utils";
   import {
@@ -18,14 +19,14 @@
   let height = $state(0);
 
   const left = $derived(
-    Math.min(game.selectedScreen.x + OFFSET, window.innerWidth - width - MARGIN),
+    Math.min(game.followScreen.x + OFFSET, window.innerWidth - width - MARGIN),
   );
   const top = $derived(
-    Math.min(game.selectedScreen.y, window.innerHeight - height - MARGIN),
+    Math.min(game.followScreen.y, window.innerHeight - height - MARGIN),
   );
 
-  const selected = $derived(game.selected);
-  const org = $derived(selected ? orgs.get(selected.id) : undefined);
+  const follow = $derived(game.follow);
+  const org = $derived(follow.org);
   const tile = $derived(org ? getPoint(org.y, org.x) : undefined);
 
   // Backend: maxHP = MinResource(1) + maxHPGrowth; only owned orgs carry hp/genes.
@@ -46,12 +47,25 @@
   );
 
   const dotColor = $derived(
-    selected && org
-      ? selected.owned
+    follow.playerID !== null
+      ? follow.owned
         ? OWNED_COLOR
-        : playerColor(org.playerID)
+        : playerColor(follow.playerID)
       : undefined,
   );
+
+  const errorMessage = $derived(
+    follow.error === "death"
+      ? "This organism has died."
+      : follow.status === "error"
+        ? "No organism found there."
+        : undefined,
+  );
+
+  const close = () => {
+    clearFollow();
+    sendFollow(null, game.playerID);
+  };
 </script>
 
 {#snippet bar(label: string, value: number, max: number, color: string)}
@@ -74,9 +88,9 @@
   </div>
 {/snippet}
 
-{#if selected}
+{#if follow.status !== "idle"}
   <div
-    class="panel fixed z-30 w-80 p-4"
+    class="panel pointer-events-none fixed z-30 w-80 p-4"
     style="left: {left}px; top: {top}px"
     bind:clientWidth={width}
     bind:clientHeight={height}
@@ -85,15 +99,17 @@
       {#if dotColor}
         <span class="size-2.5 shrink-0 rounded-full" style="background: {dotColor}"></span>
       {/if}
-      <span class="grow text-sm font-semibold text-ink">Organism #{selected.id}</span>
-      {#if org && selected.owned}
+      <span class="grow text-sm font-semibold text-ink">
+        {#if org}Organism #{org.id}{:else}Organism{/if}
+      </span>
+      {#if follow.owned}
         <Badge class="border-accent/40 text-accent">You</Badge>
       {/if}
       <button
         type="button"
-        class="cursor-pointer rounded-control p-0.5 text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
+        class="pointer-events-auto cursor-pointer rounded-control p-0.5 text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
         aria-label="Close"
-        onclick={clearSelection}
+        onclick={close}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
@@ -101,9 +117,11 @@
       </button>
     </div>
 
-    {#if !org}
-      <p class="text-sm text-ink-secondary">This organism has died.</p>
-    {:else}
+    {#if follow.status === "pending"}
+      <p class="text-sm text-ink-secondary">Loading…</p>
+    {:else if follow.status === "error"}
+      <p class="text-sm text-ink-secondary">{errorMessage}</p>
+    {:else if org}
       <div class="flex flex-col gap-1.5">
         {#if org.hp !== undefined && maxHP !== undefined && hpColor}
           {@render bar("HP", org.hp, maxHP, hpColor)}

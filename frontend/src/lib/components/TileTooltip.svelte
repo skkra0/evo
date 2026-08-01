@@ -5,7 +5,7 @@
 
   const OFFSET = 14;
   // Suppressed while the organism popup is open — it already shows tile info.
-  const hover = $derived(game.selected ? null : game.hover);
+  const hover = $derived(game.follow.status !== "idle" ? null : game.hover);
 
   let width = $state(0);
   let height = $state(0);

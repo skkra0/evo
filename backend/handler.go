@@ -12,6 +12,7 @@ type ActionType int
 const (
 	Join ActionType = iota
 	Predict
+	Follow
 )
 
 type Action interface {
@@ -33,19 +34,21 @@ func HandleClient(c *websocket.Conn, p PlayerID, worldID int) {
 		return
 	}
 
-	player := Player{
-		PlayerID:    p,
-		worldID:     worldID,
-		conn:        c,
-		readErr:     make(chan error, 1),
-		writeErr:    make(chan error, 1),
-		predictions: make(chan any, 8),
+	player := &Player{
+		PlayerID: p,
+		worldID:  worldID,
+		conn:     c,
+		readErr:  make(chan error, 1),
+		writeErr: make(chan error, 1),
+		outbound: make(chan any, 8),
 	}
 
 	initMsg := struct {
 		Resources [][]Resources `json:"resources"`
+		PlayerID  PlayerID      `json:"playerID"`
 	}{
 		Resources: game.worlds[worldID].resources,
+		PlayerID:  p,
 	}
 	if err := c.WriteJSON(initMsg); err != nil {
 		log.Printf("error %s sending world data to client", err)

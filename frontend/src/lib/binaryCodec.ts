@@ -2,39 +2,27 @@
 
 const WIRE_VERSION = 1;
 const MSG_SHARED = 1;
-const MSG_PLAYER = 2;
+const MSG_ORG_PRIVATE = 2;
+const MSG_ORG_PUBLIC = 3;
 
-const SHARED_HEADER = 10; // type u8, version u8, tick u32, orgCount u32
+const SHARED_HEADER = 6; // type u8, version u8, tick u32
 const STATS_SIZE = 52;
-/** id u32, playerID u16, x u8, y u8 */
-const ORG_PUBLIC = 8;
-const PLAYER_HEADER = 6; // type u8, version u8, ownedCount u32
-/**
- * id u32, hp f32, nutrition f32, water f32, growth u8, fert u8, age u16,
- * 6×gene u8, offspring u16
- */
-const ORG_PRIVATE = 28;
+const PLAYER_PER_TILE_SIZE = 3; // pid u16, count u8
 
-export type PlayerExtras = {
-  type: "player";
-  owned: Array<{
-    id: number;
-    hp: number;
-    nutrition: number;
-    water: number;
-    growth: number;
-    fertility: number;
-    age: number;
-    genes: Genes;
-    orgStats: OrgStats;
-  }>;
-};
+const ORG_HEADER = 6; // type u8, version u8, tick u32
+/** id u32, playerID u16, x u8, y u8 */
+const ORG_PUBLIC_SIZE = 8;
+/**
+ * id u32, playerID u16, x u8, y u8, hp f32, nutrition f32, water f32,
+ * growth u8, fert u8, age u8, 6×gene u8, offspring u8
+ */
+const ORG_PRIVATE_SIZE = 30;
 
 const u8ToUnit = (v: number) => v / 255;
 
 export const decodeShared = (buf: ArrayBuffer): SharedView => {
   const v = new DataView(buf);
-  if (buf.byteLength < SHARED_HEADER + STATS_SIZE) {
+  if (buf.byteLength < SHARED_HEADER + STATS_SIZE + 2) {
     throw new Error(`shared: truncated (${buf.byteLength})`);
   }
   if (v.getUint8(0) !== MSG_SHARED) {
@@ -45,7 +33,6 @@ export const decodeShared = (buf: ArrayBuffer): SharedView => {
   }
 
   const tick = v.getUint32(2, true);
-  const orgCount = v.getUint32(6, true);
   let off = SHARED_HEADER;
 
   const allTimeOrgCount = v.getUint32(off, true);
@@ -74,25 +61,42 @@ export const decodeShared = (buf: ArrayBuffer): SharedView => {
   };
   off += 24;
 
-  const need = off + orgCount * ORG_PUBLIC;
-  if (buf.byteLength < need) {
-    throw new Error(`shared: truncated orgs want ${need} have ${buf.byteLength}`);
+  const nTiles = v.getUint16(off, true);
+  off += 2;
+
+  const tiles: TileOrgCounts[] = new Array(nTiles);
+  for (let i = 0; i < nTiles; i++) {
+    if (off + 3 > buf.byteLength) {
+      throw new Error(`shared: truncated tile header at ${off}`);
+    }
+    const x = v.getUint8(off);
+    const y = v.getUint8(off + 1);
+    const nplayers = v.getUint8(off + 2);
+    off += 3;
+
+    const need = nplayers * PLAYER_PER_TILE_SIZE;
+    if (off + need > buf.byteLength) {
+      throw new Error(`shared: truncated tile counts, need ${off + need} have ${buf.byteLength}`);
+    }
+
+    const counts: Record<number, number> = {};
+    for (let p = 0; p < nplayers; p++) {
+      const pid = v.getUint16(off, true);
+      const n = v.getUint8(off + 2);
+      counts[pid] = n;
+      off += PLAYER_PER_TILE_SIZE;
+    }
+    tiles[i] = { x, y, counts };
   }
 
-  const orgs: Org[] = new Array(orgCount);
-  for (let i = 0; i < orgCount; i++) {
-    const id = v.getUint32(off, true);
-    const playerID = v.getUint16(off + 4, true);
-    const x = v.getUint8(off + 6);
-    const y = v.getUint8(off + 7);
-    orgs[i] = { id, playerID, x, y };
-    off += ORG_PUBLIC;
+  if (off !== buf.byteLength) {
+    throw new Error(`shared: ${buf.byteLength - off} trailing bytes`);
   }
 
   return {
     type: "shared",
     tick,
-    orgs,
+    tiles,
     stats: {
       tick,
       allTimeStats: {
@@ -111,52 +115,65 @@ export const decodeShared = (buf: ArrayBuffer): SharedView => {
   };
 };
 
-export const decodePlayer = (buf: ArrayBuffer): PlayerExtras => {
+export type DecodedOrg =
+  | { owned: true; tick: number; org: OwnedOrg }
+  | { owned: false; tick: number; org: Org };
+
+/** Decodes the single-organism follow stream (public or private variant). */
+export const decodeOrg = (buf: ArrayBuffer): DecodedOrg => {
   const v = new DataView(buf);
-  if (buf.byteLength < PLAYER_HEADER) {
-    throw new Error(`player: truncated (${buf.byteLength})`);
+  if (buf.byteLength < ORG_HEADER) {
+    throw new Error(`org: truncated header (${buf.byteLength})`);
   }
-  if (v.getUint8(0) !== MSG_PLAYER) {
-    throw new Error(`player: bad msgType ${v.getUint8(0)}`);
-  }
+  const msgType = v.getUint8(0);
   if (v.getUint8(1) !== WIRE_VERSION) {
-    throw new Error(`player: unsupported version ${v.getUint8(1)}`);
+    throw new Error(`org: unsupported version ${v.getUint8(1)}`);
   }
+  const tick = v.getUint32(2, true);
+  const off = ORG_HEADER;
 
-  const ownedCount = v.getUint32(2, true);
-  let off = PLAYER_HEADER;
-  const need = off + ownedCount * ORG_PRIVATE;
-  if (buf.byteLength < need) {
-    throw new Error(`player: truncated extras want ${need} have ${buf.byteLength}`);
-  }
-
-  const owned: PlayerExtras["owned"] = new Array(ownedCount);
-  for (let i = 0; i < ownedCount; i++) {
-    const id = v.getUint32(off, true);
-    owned[i] = {
-      id,
-      hp: v.getFloat32(off + 4, true),
-      nutrition: v.getFloat32(off + 8, true),
-      water: v.getFloat32(off + 12, true),
-      growth: u8ToUnit(v.getUint8(off + 16)),
-      fertility: u8ToUnit(v.getUint8(off + 17)),
-      age: v.getUint16(off + 18, true),
+  if (msgType === MSG_ORG_PRIVATE) {
+    if (buf.byteLength < off + ORG_PRIVATE_SIZE) {
+      throw new Error(`org: truncated private (${buf.byteLength})`);
+    }
+    const org: OwnedOrg = {
+      id: v.getUint32(off, true),
+      playerID: v.getUint16(off + 4, true),
+      x: v.getUint8(off + 6),
+      y: v.getUint8(off + 7),
+      hp: v.getFloat32(off + 8, true),
+      nutrition: v.getFloat32(off + 12, true),
+      water: v.getFloat32(off + 16, true),
+      growth: u8ToUnit(v.getUint8(off + 20)),
+      fertility: u8ToUnit(v.getUint8(off + 21)),
+      age: v.getUint8(off + 22),
       genes: {
-        aggression: v.getUint8(off + 20),
-        initialResources: v.getUint8(off + 21),
-        metabolism: v.getUint8(off + 22),
-        maxHPGrowth: v.getUint8(off + 23),
-        offspring: v.getUint8(off + 24),
-        waterPreference: v.getUint8(off + 25),
+        aggression: v.getUint8(off + 23),
+        initialResources: v.getUint8(off + 24),
+        metabolism: v.getUint8(off + 25),
+        maxHPGrowth: v.getUint8(off + 26),
+        offspring: v.getUint8(off + 27),
+        waterPreference: v.getUint8(off + 28),
       },
-      orgStats: {
-        offspring: v.getUint16(off + 26, true),
-      },
+      orgStats: { offspring: v.getUint8(off + 29) },
     };
-    off += ORG_PRIVATE;
+    return { owned: true, tick, org };
   }
 
-  return { type: "player", owned };
+  if (msgType === MSG_ORG_PUBLIC) {
+    if (buf.byteLength < off + ORG_PUBLIC_SIZE) {
+      throw new Error(`org: truncated public (${buf.byteLength})`);
+    }
+    const org: Org = {
+      id: v.getUint32(off, true),
+      playerID: v.getUint16(off + 4, true),
+      x: v.getUint8(off + 6),
+      y: v.getUint8(off + 7),
+    };
+    return { owned: false, tick, org };
+  }
+
+  throw new Error(`org: bad msgType ${msgType}`);
 };
 
 export const msgTypeOf = (buf: ArrayBuffer): number =>

@@ -1,23 +1,26 @@
 import {
   game,
   initWorld,
-  updateFromServer,
+  applySharedView,
+  applyFollowedOrg,
+  applyFollowResult,
   applyPredictResult,
   type JoinPayload,
 } from "./store.svelte";
-import { decodePlayer, decodeShared, msgTypeOf } from "./binaryCodec";
+import { decodeOrg, decodeShared, msgTypeOf } from "./binaryCodec";
 
 const WS_URL: string =
   (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://localhost:8080";
 
 const MSG_SHARED = 1;
-const MSG_PLAYER = 2;
+const MSG_ORG_PRIVATE = 2;
+const MSG_ORG_PUBLIC = 3;
 
 export type WsHandlers = {
   /** Fires once terrain arrives (again after a reconnect). */
   onWorldInit: (points: Point[][]) => void;
-  /** Fires on each shared/player update pair, for the Pixi marker layer. */
-  onOrgs: (ownedOrgs: Org[], allOrgs: Org[]) => void;
+  /** Fires on each shared tick, for the Pixi per-tile marker layer. */
+  onTiles: (tiles: TileOrgCounts[]) => void;
 };
 
 let socket: WebSocket | null = null;
@@ -30,26 +33,27 @@ export const connect = (handlers: WsHandlers) => {
   socket = ws;
 
   let initialized = false;
-  let pendingShared: SharedView | null = null;
 
   ws.onopen = () => {
     game.connection = "open";
   };
 
   ws.onmessage = (e) => {
-    // First message is JSON init; predict replies stay JSON text.
+    // First message is JSON init; predict/follow replies stay JSON text.
     if (typeof e.data === "string") {
       const msg = JSON.parse(e.data);
 
       if (!initialized) {
         initialized = true;
-        initWorld(msg.resources as Point[][]);
+        initWorld(msg.resources as Point[][], msg.playerID as number);
         handlers.onWorldInit(msg.resources as Point[][]);
         return;
       }
 
       if (msg.type === "predict") {
         applyPredictResult(msg as PredictResult);
+      } else if (msg.type === "follow") {
+        applyFollowResult(msg as FollowResult);
       } else {
         console.error("unexpected text message", msg);
       }
@@ -66,24 +70,22 @@ export const connect = (handlers: WsHandlers) => {
 
     if (kind === MSG_SHARED) {
       try {
-        pendingShared = decodeShared(buf);
+        const shared = decodeShared(buf);
+        applySharedView(shared);
+        handlers.onTiles(shared.tiles);
       } catch (err) {
         console.error("decode shared", err);
-        pendingShared = null;
       }
       return;
     }
 
-    if (kind === MSG_PLAYER) {
-      if (!pendingShared) return;
+    if (kind === MSG_ORG_PRIVATE || kind === MSG_ORG_PUBLIC) {
       try {
-        const player = decodePlayer(buf);
-        const ownedOrgs = updateFromServer(pendingShared, player.owned);
-        handlers.onOrgs(ownedOrgs, pendingShared.orgs);
+        const decoded = decodeOrg(buf);
+        applyFollowedOrg(decoded.owned, decoded.org);
       } catch (err) {
-        console.error("decode player", err);
+        console.error("decode org", err);
       }
-      pendingShared = null;
       return;
     }
 
@@ -103,4 +105,9 @@ export const sendJoin = (payload: JoinPayload) => {
 
 export const sendPredict = (payload: PredictPayload) => {
   socket?.send(JSON.stringify({ action: 1, payload }));
+};
+
+export const sendFollow = (coord: Coord | null, playerID: number) => {
+  const payload: FollowPayload = { coord, playerID };
+  socket?.send(JSON.stringify({ action: 2, payload }));
 };

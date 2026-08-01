@@ -58,6 +58,7 @@ func NewWorld(ID int, worldWidth int, worldHeight int) World {
 }
 
 type WorldView struct {
+	tick         uint64
 	orgs         map[OrgID]Org
 	orgsByPlayer map[PlayerID]OrgIDSet
 	sharedView   *websocket.PreparedMessage
@@ -164,6 +165,7 @@ func (w *World) getWorldView() WorldView {
 	}
 
 	wv := WorldView{
+		tick:         w.currentTick,
 		orgs:         make(map[OrgID]Org),
 		orgsByPlayer: make(map[PlayerID]OrgIDSet),
 		sharedView:   sharedView,

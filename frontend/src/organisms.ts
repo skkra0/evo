@@ -2,18 +2,11 @@ import { Container, Graphics } from "pixi.js";
 import { game } from "./lib/store.svelte";
 import { OWNED_COLOR, playerColor } from "./lib/palette";
 
-interface RenderOrgView {
-  id: number;
-  playerID: number;
-  x: number;
-  y: number;
-}
-
-/** World-space marker footprint, used for the selection ring and popup anchor. */
+/** World-space swatch footprint, used for the follow ring and popup anchor. */
 export type MarkerLayout = { cx: number; cy: number; r: number };
 
 export const Organisms = (
-  setOrganism: (orgID: number, owned: boolean) => void,
+  onSelectPlayer: (coord: Coord, playerID: number, slot: number) => void,
   cellSize: number,
 ) => {
   const tilePadding = cellSize * 0.12;
@@ -21,25 +14,29 @@ export const Organisms = (
 
   const container = new Container();
 
-  const Marker = (orgID: number, owned: boolean) => {
-    const marker = new Graphics();
-    marker.cullable = true;
-    marker.eventMode = "static";
-    marker.cursor = "pointer";
-    marker.on("pointertap", (e) => {
+  const Swatch = (coord: Coord, playerID: number, slot: number) => {
+    const swatch = new Graphics();
+    swatch.cullable = true;
+    swatch.eventMode = "static";
+    swatch.cursor = "pointer";
+    swatch.on("pointertap", (e) => {
       if (game.picking) return; // bubble up: the tap picks a spawn tile
       e.stopPropagation();
-      setOrganism(orgID, owned);
+      onSelectPlayer(coord, playerID, slot);
     });
-    marker.on("pointerover", () => marker.scale.set(1.15));
-    marker.on("pointerout", () => marker.scale.set(1));
+    swatch.on("pointerover", () => swatch.scale.set(1.15));
+    swatch.on("pointerout", () => swatch.scale.set(1));
 
-    return marker;
+    return swatch;
   };
 
-  const renderedOrgs = new Map<number, Graphics>();
-  const layouts = new Map<number, MarkerLayout>();
-  const getTileKey = (org: RenderOrgView) => `${org.x},${org.y}`;
+  const rendered = new Map<string, Graphics>();
+  const layouts = new Map<string, MarkerLayout>();
+  const swatchKey = (x: number, y: number, playerID: number, slot: number) =>
+    `${x},${y},${playerID},${slot}`;
+  /** Ring/popup anchor keyed by tile+player only (not slot): representative
+   *  position for whichever of that player's orgs there the server follows. */
+  const layoutKey = (x: number, y: number, playerID: number) => `${x},${y},${playerID}`;
 
   const getMarkerLayout = (index: number, count: number) => {
     if (count === 1) {
@@ -80,75 +77,73 @@ export const Organisms = (
     };
   };
 
-  const updateOrgs = (ownedOrgs: Org[], allOrgs: Org[]) => {
-    const seen = new Set<number>();
-    const orgsByTile = new Map<string, Array<{ org: RenderOrgView; owned: boolean }>>();
-    const pid = ownedOrgs.length > 0 ? ownedOrgs[0].playerID : -1;
+  const updateTiles = (tiles: TileOrgCounts[]) => {
+    const seen = new Set<string>();
+    const seenLayouts = new Set<string>();
 
-    for (const org of ownedOrgs) {
-      const key = getTileKey(org);
-      if (orgsByTile.has(key)) {
-        orgsByTile.get(key)!.push({ org, owned: true });
-      } else {
-        orgsByTile.set(key, [{ org, owned: true }]);
+    for (const tile of tiles) {
+      const playerIDs = Object.keys(tile.counts)
+        .map(Number)
+        .sort((a, b) => a - b);
+
+      // One dot per organism (not per player), matching pre-follow-protocol
+      // density: a player with several orgs on a tile still shows that many dots.
+      const slots: number[] = [];
+      for (const playerID of playerIDs) {
+        for (let i = 0; i < tile.counts[playerID]; i++) slots.push(playerID);
       }
+
+      const bySlotIndex = new Map<number, number>(); // playerID -> next slot index
+      slots.forEach((playerID, index) => {
+        const slot = bySlotIndex.get(playerID) ?? 0;
+        bySlotIndex.set(playerID, slot + 1);
+
+        const key = swatchKey(tile.x, tile.y, playerID, slot);
+        seen.add(key);
+
+        let swatch = rendered.get(key);
+        if (!swatch) {
+          swatch = Swatch({ x: tile.x, y: tile.y }, playerID, slot);
+          rendered.set(key, swatch);
+          container.addChild(swatch);
+        }
+
+        const owned = playerID === game.playerID;
+        const layout = getMarkerLayout(index, slots.length);
+        const r = layout.size / 2;
+        swatch
+          .clear()
+          .circle(0, 0, r)
+          .fill(owned ? OWNED_COLOR : playerColor(playerID));
+        if (owned) {
+          swatch.circle(0, 0, r - 1).stroke({ color: 0xffffff, width: 1.5, alpha: 0.9 });
+        }
+        swatch.x = tile.x * cellSize + layout.centerX;
+        swatch.y = tile.y * cellSize + layout.centerY;
+
+        const lKey = layoutKey(tile.x, tile.y, playerID);
+        if (!seenLayouts.has(lKey)) {
+          seenLayouts.add(lKey);
+          layouts.set(lKey, { cx: swatch.x, cy: swatch.y, r });
+        }
+      });
     }
 
-    for (const org of allOrgs) {
-      if (org.playerID == pid) {
-        continue;
-      }
-      const key = getTileKey(org);
-      if (orgsByTile.has(key)) {
-        orgsByTile.get(key)!.push({ org, owned: false });
-      } else {
-        orgsByTile.set(key, [{ org, owned: false }]);
+    for (const [key, swatch] of rendered.entries()) {
+      if (!seen.has(key)) {
+        swatch.destroy();
+        rendered.delete(key);
       }
     }
-
-    const upsertOrg = (org: RenderOrgView, owned: boolean, tileIndex: number, tileCount: number) => {
-      seen.add(org.id);
-
-      let marker = renderedOrgs.get(org.id);
-      if (!marker) {
-        marker = Marker(org.id, owned);
-        renderedOrgs.set(org.id, marker);
-        container.addChild(marker);
-      }
-
-      const layout = getMarkerLayout(tileIndex, tileCount);
-      const r = layout.size / 2;
-      marker
-        .clear()
-        .circle(0, 0, r)
-        .fill(owned ? OWNED_COLOR : playerColor(org.playerID));
-      if (owned) {
-        marker.circle(0, 0, r - 1).stroke({ color: 0xffffff, width: 1.5, alpha: 0.9 });
-      }
-      marker.x = org.x * cellSize + layout.centerX;
-      marker.y = org.y * cellSize + layout.centerY;
-      layouts.set(org.id, { cx: marker.x, cy: marker.y, r });
-    };
-
-    for (const orgs of orgsByTile.values()) {
-      orgs.sort((a, b) => a.org.id - b.org.id);
-      for (const [index, { org, owned }] of orgs.entries()) {
-        upsertOrg(org, owned, index, orgs.length);
-      }
-    }
-
-    for (const [id, rendered] of renderedOrgs.entries()) {
-      if (!seen.has(id)) {
-        rendered.destroy();
-        renderedOrgs.delete(id);
-        layouts.delete(id);
-      }
+    for (const key of layouts.keys()) {
+      if (!seenLayouts.has(key)) layouts.delete(key);
     }
   };
 
   return {
     container,
-    updateOrgs,
-    getLayout: (id: number): MarkerLayout | undefined => layouts.get(id),
+    updateTiles,
+    getLayout: (x: number, y: number, playerID: number): MarkerLayout | undefined =>
+      layouts.get(layoutKey(x, y, playerID)),
   };
 };

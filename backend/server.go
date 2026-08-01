@@ -11,12 +11,13 @@ import (
 )
 
 type Player struct {
-	PlayerID    PlayerID
-	worldID     int
-	conn        *websocket.Conn
-	readErr     chan error
-	writeErr    chan error
-	predictions chan any // predict request/response results. The update loop is the sole writer.
+	PlayerID  PlayerID
+	worldID   int
+	conn      *websocket.Conn
+	readErr   chan error
+	writeErr  chan error
+	outbound  chan any // JSON messages (predict/follow replies) for the update loop, the sole conn writer.
+	following atomic.Pointer[OrgID]
 }
 
 type GameState struct {

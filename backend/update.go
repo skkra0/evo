@@ -9,7 +9,47 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func (p Player) update() {
+type FollowPayload struct {
+	Coord    *Coord   `json:"coord"`
+	PlayerID PlayerID `json:"playerID"`
+}
+
+type FollowResult struct {
+	Type  string `json:"type"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// resolveFollowTarget picks some organism belonging to pid at coord in wv.
+// Go's random map iteration order is what makes "some organism" random.
+func resolveFollowTarget(wv *WorldView, coord Coord, pid PlayerID) (OrgID, bool) {
+	for id := range wv.orgsByPlayer[pid] {
+		o := wv.orgs[id]
+		if o.X == coord.X && o.Y == coord.Y {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+// send queues a JSON message for the update loop (the sole conn writer),
+// evicting the oldest queued message if the buffer is full. readLoop is the
+// only producer, so this never blocks and never leaks if the writer dies.
+func (p *Player) send(msg any) {
+	for {
+		select {
+		case p.outbound <- msg:
+			return
+		default:
+			select {
+			case <-p.outbound:
+			default:
+			}
+		}
+	}
+}
+
+func (p *Player) update() {
 	handleWriteErr := func(err error) {
 		game.worlds[p.worldID].killPlayer <- p.PlayerID
 		p.writeErr <- err
@@ -29,14 +69,27 @@ func (p Player) update() {
 				handleWriteErr(err)
 				return
 			}
-			err = p.conn.WriteMessage(websocket.BinaryMessage, encodePlayer(wv, p.PlayerID))
-			if err != nil {
-				handleWriteErr(err)
-				return
+			if following := p.following.Load(); following != nil {
+				_, ok := wv.orgs[*following]
+				if !ok {
+					// CompareAndSwap, not Store: a concurrent handleMessage may have
+					// already pointed p.following at a newer (live) org, in which case
+					// this stale death-cleanup must not clobber it.
+					if p.following.CompareAndSwap(following, nil) {
+						p.send(FollowResult{Type: "follow", OK: false, Error: "death"})
+					}
+					continue
+				}
+
+				err = p.conn.WriteMessage(websocket.BinaryMessage, encodeOrg(wv, p.PlayerID, *following))
+				if err != nil {
+					handleWriteErr(err)
+					return
+				}
 			}
-		case prediction := <-p.predictions:
+		case out := <-p.outbound:
 			p.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			if err := p.conn.WriteJSON(prediction); err != nil {
+			if err := p.conn.WriteJSON(out); err != nil {
 				handleWriteErr(err)
 				return
 			}
@@ -44,7 +97,7 @@ func (p Player) update() {
 	}
 }
 
-func (p Player) handleMessage(data []byte) error {
+func (p *Player) handleMessage(data []byte) error {
 	var msg Message
 	if err := json.Unmarshal(data, &msg); err != nil {
 		return err
@@ -52,7 +105,7 @@ func (p Player) handleMessage(data []byte) error {
 
 	switch msg.Action {
 	case Join:
-		var ja JoinAction
+		var ja JoinPayload
 		if err := json.Unmarshal(msg.Payload, &ja); err != nil {
 			return err
 		}
@@ -66,25 +119,35 @@ func (p Player) handleMessage(data []byte) error {
 			return err
 		}
 		result := RunPredict(game.worlds[p.worldID].resources, payload)
-		for {
-			select {
-			case p.predictions <- result:
+		p.send(result)
+		return nil
+	case Follow:
+		var fa FollowPayload
+		if err := json.Unmarshal(msg.Payload, &fa); err != nil {
+			return err
+		}
+		// Unfollow, or follow some org of fa.PlayerID at fa.Coord in the latest snapshot.
+		if fa.Coord == nil {
+			p.following.Store(nil)
+			p.send(FollowResult{Type: "follow", OK: true})
+			return nil
+		}
+		wv := game.worlds[p.worldID].latestView.Load()
+		if wv != nil {
+			if id, ok := resolveFollowTarget(wv, *fa.Coord, fa.PlayerID); ok {
+				p.following.Store(&id)
+				p.send(FollowResult{Type: "follow", OK: true})
 				return nil
-			default:
-				// Queue full, evict oldest
-				select {
-				case <-p.predictions:
-					log.Printf("stale predict reply dropped for player %d (queue full)", p.PlayerID)
-				default:
-				}
 			}
 		}
+		p.send(FollowResult{Type: "follow", OK: false, Error: "no matching organism"})
+		return nil
 	default:
 		return errors.New("invalid action")
 	}
 }
 
-func (p Player) readLoop() error {
+func (p *Player) readLoop() error {
 	for {
 		_, message, err := p.conn.ReadMessage()
 		log.Printf("read message: %s", message)

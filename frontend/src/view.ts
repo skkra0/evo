@@ -2,7 +2,8 @@ import { Application, Graphics, type Sprite } from "pixi.js";
 import { Viewport } from "pixi-viewport";
 import { createTerrainSprite } from "./grid";
 import { Organisms } from "./organisms";
-import { game, orgs, getPoint, clearSelection, selectOrganism } from "./lib/store.svelte";
+import { game, getPoint, clearFollow, requestFollow, isFollowingTarget } from "./lib/store.svelte";
+import { sendFollow } from "./lib/ws";
 import { CANVAS_BG } from "./lib/palette";
 
 export const GameView = async () => {
@@ -24,8 +25,17 @@ export const GameView = async () => {
 
   const cellSize = 50;
 
-  const organisms = Organisms(selectOrganism, cellSize);
+  const organisms = Organisms((coord, playerID, slot) => {
+    if (isFollowingTarget(coord, playerID, slot)) return;
+    requestFollow(coord, playerID, slot);
+    sendFollow(coord, playerID);
+  }, cellSize);
   const highlight = new Graphics();
+
+  const unfollow = () => {
+    clearFollow();
+    sendFollow(null, game.playerID);
+  };
 
   const createViewport = (worldWidth: number, worldHeight: number) => {
     viewport = new Viewport({
@@ -59,7 +69,7 @@ export const GameView = async () => {
         }
         return;
       }
-      clearSelection();
+      unfollow();
     });
 
     viewport.on("pointermove", (e) => {
@@ -96,27 +106,29 @@ export const GameView = async () => {
       viewport!.resize(window.innerWidth, window.innerHeight);
     });
 
-    // Selection ring + popup anchor track the marker every frame.
+    // Follow ring + popup anchor track the followed org (or the pending/errored
+    // request's tile) every frame.
     app.ticker.add(() => {
       highlight.clear();
-      const sel = game.selected;
-      if (!sel || !viewport) return;
+      const follow = game.follow;
+      if (follow.status === "idle" || !viewport) return;
 
-      const layout = organisms.getLayout(sel.id);
-      if (layout) {
-        highlight
-          .circle(layout.cx, layout.cy, layout.r + 3)
-          .stroke({ color: 0xffffff, width: 2, alpha: 0.9 });
+      const coord = follow.org ? { x: follow.org.x, y: follow.org.y } : follow.coord;
+      if (!coord) return;
+
+      const layout =
+        follow.playerID !== null ? organisms.getLayout(coord.x, coord.y, follow.playerID) : undefined;
+      const cx = layout ? layout.cx : coord.x * cellSize + cellSize / 2;
+      const cy = layout ? layout.cy : coord.y * cellSize + cellSize / 2;
+      const r = layout ? layout.r : cellSize * 0.12;
+
+      if (follow.status === "active") {
+        highlight.circle(cx, cy, r + 3).stroke({ color: 0xffffff, width: 2, alpha: 0.9 });
       }
 
-      const org = orgs.get(sel.id);
-      const wx = layout ? layout.cx + layout.r : org ? (org.x + 1) * cellSize : undefined;
-      const wy = layout ? layout.cy - layout.r : org ? org.y * cellSize : undefined;
-      if (wx === undefined || wy === undefined) return; // deceased: keep last anchor
-
-      const screen = viewport.toScreen(wx, wy);
-      game.selectedScreen.x = screen.x;
-      game.selectedScreen.y = screen.y;
+      const screen = viewport.toScreen(cx + r, cy - r);
+      game.followScreen.x = screen.x;
+      game.followScreen.y = screen.y;
     });
   };
 
@@ -132,7 +144,7 @@ export const GameView = async () => {
     } else {
       // Reconnect may hand us a brand-new world; refresh bounds and scene.
       viewport.resize(window.innerWidth, window.innerHeight, worldWidth, worldHeight);
-      clearSelection();
+      clearFollow();
     }
 
     terrain?.destroy({ texture: true });
@@ -144,8 +156,8 @@ export const GameView = async () => {
   return {
     app,
     init,
-    updateOrgs: (ownedOrgs: Org[], allOrgs: Org[]) => {
-      organisms.updateOrgs(ownedOrgs, allOrgs);
+    updateTiles: (tiles: TileOrgCounts[]) => {
+      organisms.updateTiles(tiles);
     },
     getViewport: () => viewport,
   };

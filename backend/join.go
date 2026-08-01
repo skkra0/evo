@@ -5,21 +5,22 @@ import (
 	"fmt"
 )
 
-type JoinAction struct {
+type JoinPayload struct {
 	PID   PlayerID
 	Stats Genes `json:"stats"`
 	X     int   `json:"x"`
 	Y     int   `json:"y"`
 }
 
-func (ja JoinAction) Apply(w *World) error {
-	// if err := ja.Stats.Validate(); err != nil {
-	// 	// TODO: handle
-	// 	return err
-	// }
+func (ja JoinPayload) Apply(w *World) error {
+
 	fmt.Printf("join action: %+v\n", ja)
 	if ja.X < 0 || ja.X >= w.width || ja.Y < 0 || ja.Y >= w.height {
 		return errors.New("invalid coordinates")
+	}
+
+	if err := ja.Stats.validateOnJoin(); err != nil {
+		return err
 	}
 
 	id := w.nextOrgID

@@ -8,7 +8,7 @@ const game = await GameView();
 
 const handlers: WsHandlers = {
   onWorldInit: (points) => game.init(points),
-  onOrgs: (ownedOrgs, allOrgs) => game.updateOrgs(ownedOrgs, allOrgs),
+  onTiles: (tiles) => game.updateTiles(tiles),
 };
 
 mount(App, {

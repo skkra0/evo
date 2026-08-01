@@ -1,7 +1,6 @@
-import { SvelteMap } from "svelte/reactivity";
-
 export type ConnectionStatus = "connecting" | "open" | "closed";
 export type JoinPayload = { stats: Genes; x: number; y: number };
+export type FollowStatus = "idle" | "pending" | "active" | "error";
 
 const POP_HISTORY_LIMIT = 120;
 
@@ -33,13 +32,27 @@ export const game = $state({
     clientY: number;
   } | null,
 
-  /** Organism popup: selection + screen-space anchor written by the Pixi ticker */
-  selected: null as { id: number; owned: boolean } | null,
-  selectedScreen: { x: 0, y: 0 },
+  /**
+   * Followed organism. Clicking a per-player tile swatch sends a follow
+   * request (status "pending"); the server resolves it to one organism at
+   * that tile and streams per-tick updates for it ("active") until
+   * unfollowed or it dies ("error", with a message).
+   */
+  follow: {
+    status: "idle" as FollowStatus,
+    coord: null as Coord | null,
+    playerID: null as number | null,
+    /** Which of the player's stacked dots on the tile was clicked (see
+     *  organisms.ts), so re-clicking that same dot is a no-op but clicking a
+     *  different one of that player's dots on the tile sends a new request. */
+    slot: null as number | null,
+    owned: false,
+    org: null as Org | OwnedOrg | null,
+    error: undefined as string | undefined,
+  },
+  /** Screen-space anchor for the follow popup, written by the Pixi ticker. */
+  followScreen: { x: 0, y: 0 },
 });
-
-/** Live organisms, keyed by id. Owned entries carry genes/orgStats. */
-export const orgs = new SvelteMap<number, Org>();
 
 /** Static terrain; set once from the init message. Not reactive on purpose. */
 export const world = {
@@ -51,84 +64,91 @@ export const world = {
 export const getPoint = (row: number, col: number): Point | undefined =>
   world.points[row]?.[col];
 
-export const initWorld = (points: Point[][]) => {
+export const initWorld = (points: Point[][], playerID: number) => {
   world.points = points;
   world.rows = points.length;
   world.cols = points[0]?.length ?? 0;
+  game.playerID = playerID;
   game.worldReady = true;
 };
 
-/** Private fields for owned orgs (binary player frame). */
-export type OwnedExtra = {
-  id: number;
-  hp: number;
-  nutrition: number;
-  water: number;
-  growth: number;
-  fertility: number;
-  age: number;
-  genes: Genes;
-  orgStats: OrgStats;
-};
-
-/**
- * Apply a shared snapshot + owned extras. Returns full owned org objects for the
- * marker layer (public fields from shared, private detail from extras).
- */
-export const updateFromServer = (
-  shared: SharedView,
-  ownedExtras: OwnedExtra[],
-): OwnedOrg[] => {
+/** Apply a shared snapshot: stats + population history. Tile counts go
+ *  straight to the Pixi marker layer (see ws.ts), not stored here. */
+export const applySharedView = (shared: SharedView) => {
   game.tick = shared.tick;
   game.stats = shared.stats;
 
-  const count = shared.stats?.TickStats?.orgCount ?? shared.orgs.length;
-  game.populationHistory.push({ tick: shared.tick, count });
+  game.populationHistory.push({
+    tick: shared.tick,
+    count: shared.stats.TickStats.orgCount,
+  });
   if (game.populationHistory.length > POP_HISTORY_LIMIT) {
     game.populationHistory.shift();
   }
-
-  const extraById = new Map(ownedExtras.map((e) => [e.id, e]));
-  const ownedOrgs: OwnedOrg[] = [];
-
-  const seen = new Set<number>();
-  for (const org of shared.orgs) {
-    const extra = extraById.get(org.id);
-    if (extra) {
-      const full: OwnedOrg = {
-        id: org.id,
-        playerID: org.playerID,
-        x: org.x,
-        y: org.y,
-        hp: extra.hp,
-        nutrition: extra.nutrition,
-        water: extra.water,
-        growth: extra.growth,
-        fertility: extra.fertility,
-        age: extra.age,
-        genes: extra.genes,
-        orgStats: extra.orgStats,
-      };
-      orgs.set(org.id, full);
-      ownedOrgs.push(full);
-      if (game.playerID < 0) game.playerID = org.playerID;
-    } else {
-      orgs.set(org.id, org);
-    }
-    seen.add(org.id);
-  }
-  for (const id of orgs.keys()) {
-    if (!seen.has(id)) orgs.delete(id);
-  }
-  return ownedOrgs;
 };
 
-export const selectOrganism = (id: number, owned: boolean) => {
-  game.selected = { id, owned };
+/** True while already pending/active on this exact dot, so re-clicking it
+ *  doesn't send a new request — the backend picks an arbitrary org matching
+ *  (coord, playerID) each time it resolves one, so resending could silently
+ *  swap onto a different org in that player's cluster. Clicking a *different*
+ *  dot of the same player on the same tile (different slot) still requests. */
+export const isFollowingTarget = (coord: Coord, playerID: number, slot: number): boolean =>
+  (game.follow.status === "pending" || game.follow.status === "active") &&
+  game.follow.coord?.x === coord.x &&
+  game.follow.coord?.y === coord.y &&
+  game.follow.playerID === playerID &&
+  game.follow.slot === slot;
+
+/** Clicked a tile swatch: mark the request in flight and wait for either a
+ *  FollowResult (rejection) or the first followed-org stream message. */
+export const requestFollow = (coord: Coord, playerID: number, slot: number) => {
+  game.follow = {
+    status: "pending",
+    coord,
+    playerID,
+    slot,
+    owned: playerID === game.playerID,
+    org: null,
+    error: undefined,
+  };
 };
 
-export const clearSelection = () => {
-  game.selected = null;
+/** Server reply to a follow request, or a later "your followed org died" notice. */
+export const applyFollowResult = (result: FollowResult) => {
+  if (result.ok) return; // live data arrives via applyFollowedOrg below
+  game.follow = {
+    status: "error",
+    coord: game.follow.coord,
+    playerID: game.follow.playerID,
+    slot: game.follow.slot,
+    owned: game.follow.owned,
+    org: null,
+    error: result.error,
+  };
+};
+
+export const applyFollowedOrg = (owned: boolean, org: Org | OwnedOrg) => {
+  game.follow = {
+    status: "active",
+    coord: { x: org.x, y: org.y },
+    playerID: org.playerID,
+    slot: game.follow.slot,
+    owned,
+    org,
+    error: undefined,
+  };
+};
+
+export const clearFollow = () => {
+  game.follow = {
+    status: "idle",
+    coord: null,
+    playerID: null,
+    slot: null,
+    owned: false,
+    org: null,
+    error: undefined,
+  };
 };
 
 export const beginPredict = (requestId: string) => {

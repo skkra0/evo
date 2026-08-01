@@ -48,7 +48,11 @@ func (bw *baseWorld) step() (newOrgs []Org, deaths []Org) {
 			newOrgs = append(newOrgs, tr.offspring...)
 		}
 		if !tr.alive {
-			delete(bw.orgsByPoint[Coord{X: o.X, Y: o.Y}], id)
+			c := Coord{X: o.X, Y: o.Y}
+			delete(bw.orgsByPoint[c], id)
+			if len(bw.orgsByPoint[c]) == 0 {
+				delete(bw.orgsByPoint, c)
+			}
 			delete(bw.orgs, id)
 			deaths = append(deaths, o)
 			continue

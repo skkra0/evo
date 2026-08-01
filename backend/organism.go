@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"math"
 )
 
@@ -190,4 +191,35 @@ func (o Org) getCompetitionWeight() float64 {
 	weight := float64(o.Genes.Aggression) + o.Growth + o.CurrentMaxHP()*0.5
 	w2 := weight * weight
 	return w2 * w2 * w2
+}
+
+func (o Org) encodePublic() []byte {
+	b := make([]byte, 0, orgPublicSize)
+	b = binary.LittleEndian.AppendUint32(b, uint32(o.ID))
+	b = binary.LittleEndian.AppendUint16(b, uint16(o.PlayerID))
+	b = append(b, uint8(o.X), uint8(o.Y))
+	return b
+}
+
+func (o Org) encodePrivate() []byte {
+	b := make([]byte, 0, orgPrivateSize)
+	b = binary.LittleEndian.AppendUint32(b, uint32(o.ID))
+	b = binary.LittleEndian.AppendUint16(b, uint16(o.PlayerID))
+	b = append(b, uint8(o.X), uint8(o.Y))
+	b = appendF32(b, float32(o.HP))
+	b = appendF32(b, float32(o.Nutrition))
+	b = appendF32(b, float32(o.Water))
+	b = append(b, unitToU8(o.Growth), unitToU8(o.Fertility))
+	b = append(b, uint8(o.Age))
+	g := o.Genes
+	b = append(b,
+		uint8(g.Aggression),
+		uint8(g.InitialResources),
+		uint8(g.Metabolism),
+		uint8(g.MaxHPGrowth),
+		uint8(g.Offspring),
+		uint8(g.WaterPreference),
+	)
+	b = append(b, uint8(o.OrgStats.Offspring))
+	return b
 }
