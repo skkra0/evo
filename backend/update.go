@@ -9,6 +9,12 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// periodicKeyframeInterval forces a full frame every N ticks (30s at 2 Hz).
+// Gap detection in Player.update already resyncs any connection it can see
+// falling behind, so this is defense in depth: it bounds how long a bug in the
+// diff/apply path could keep a client's view wrong before it self-corrects.
+const periodicKeyframeInterval = 60
+
 type FollowPayload struct {
 	Coord    *Coord   `json:"coord"`
 	PlayerID PlayerID `json:"playerID"`
@@ -49,6 +55,33 @@ func (p *Player) send(msg any) {
 	}
 }
 
+// selectSharedFrame picks the frame to send a connection whose last successful
+// send was lastSentTick (0 = nothing sent yet), or nil if there's nothing new.
+//
+// The world's ticker and each connection's ticker run independently, so this
+// can legitimately see the same tick twice or skip one outright under
+// scheduler contention. That was harmless when every frame was a full
+// snapshot; with deltas it is not, so anything other than "exactly one tick
+// ahead" falls back to a keyframe rather than applying a delta to a baseline
+// the client doesn't actually have.
+func selectSharedFrame(wv *WorldView, lastSentTick uint64) *websocket.PreparedMessage {
+	switch {
+	case wv.tick == lastSentTick:
+		// Already sent this tick; the world hasn't advanced yet.
+		return nil
+	case lastSentTick == 0, wv.tick != lastSentTick+1:
+		// New connection, or a gap wider than the single tick of lookback the
+		// world keeps. Only a full frame can resync.
+		return wv.sharedKeyframe
+	case wv.tick%periodicKeyframeInterval == 0:
+		// Safety net: bounds how long any undetected divergence can persist.
+		// Same precomputed frame for everyone, so it costs nothing extra.
+		return wv.sharedKeyframe
+	default:
+		return wv.sharedDeltaView
+	}
+}
+
 func (p *Player) update() {
 	handleWriteErr := func(err error) {
 		game.worlds[p.worldID].killPlayer <- p.PlayerID
@@ -63,11 +96,13 @@ func (p *Player) update() {
 			if wv == nil {
 				continue
 			}
-			p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			err := p.conn.WritePreparedMessage(wv.sharedView)
-			if err != nil {
-				handleWriteErr(err)
-				return
+			if payload := selectSharedFrame(wv, p.lastSentTick); payload != nil {
+				p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if err := p.conn.WritePreparedMessage(payload); err != nil {
+					handleWriteErr(err)
+					return
+				}
+				p.lastSentTick = wv.tick
 			}
 			if following := p.following.Load(); following != nil {
 				_, ok := wv.orgs[*following]
@@ -81,8 +116,7 @@ func (p *Player) update() {
 					continue
 				}
 
-				err = p.conn.WriteMessage(websocket.BinaryMessage, encodeOrg(wv, p.PlayerID, *following))
-				if err != nil {
+				if err := p.conn.WriteMessage(websocket.BinaryMessage, encodeOrg(wv, p.PlayerID, *following)); err != nil {
 					handleWriteErr(err)
 					return
 				}

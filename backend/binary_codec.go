@@ -4,25 +4,24 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log"
+	"maps"
 	"math"
+	"slices"
 )
-
-// Wire protocol for tick snapshots (little-endian).
-// Init resources and predict replies stay JSON text frames.
-//
-// Public org row: id, playerID, x, y only (matches OrgView).
-// Private owned fields (hp, resources, growth, fertility, age, genes, stats)
-// ride on the player frame.
 
 const (
 	wireVersion = 1
 
-	msgTypeShared     = 1
-	msgTypeOrgPrivate = 2
-	msgTypeOrgPublic  = 3
+	msgTypeShared      = 1
+	msgTypeOrgPrivate  = 2
+	msgTypeOrgPublic   = 3
+	msgTypeSharedDelta = 4
 
 	// type u8, version u8, tick u32
 	sharedHeaderSize = 6
+
+	// type u8, version u8, tick u32, baseTick u32
+	deltaHeaderSize = 10
 
 	nTilesSize = 2
 
@@ -43,10 +42,6 @@ const (
 
 type PIDCounts map[PlayerID]int
 
-// clampU8 caps counts that ride on a single wire byte (players per tile,
-// organisms per player per tile). These should stay well under 255 with
-// current sim params; clamping (vs. letting a wraparound desync the decoder)
-// just undercounts on the rare tile, and the log makes that visible.
 func clampU8(n int) uint8 {
 	if n > 255 {
 		log.Printf("binary_codec: count %d exceeds uint8, clamping to 255", n)
@@ -55,54 +50,142 @@ func clampU8(n int) uint8 {
 	return uint8(n)
 }
 
-func appendPlayersOrgsByTile(b []byte, w *World) []byte {
-	tiles := make(map[Coord]map[PlayerID]int, len(w.orgsByPoint))
-
+func buildTileSnapshot(w *World) map[Coord]PIDCounts {
+	tiles := make(map[Coord]PIDCounts, len(w.orgsByPoint))
 	for coord, orgIDs := range w.orgsByPoint {
 		if len(orgIDs) == 0 {
 			continue
 		}
-
-		tiles[coord] = make(map[PlayerID]int)
-		tile := tiles[coord]
+		tile := make(PIDCounts)
 		for id := range orgIDs {
-			org := w.orgs[id]
-			tile[org.PlayerID] += 1
+			tile[w.orgs[id].PlayerID]++
 		}
+		tiles[coord] = tile
 	}
+	return tiles
+}
 
-	b = binary.LittleEndian.AppendUint16(b, uint16(len(tiles)))
-	for coord, playersOnTile := range tiles {
-		b = append(b, uint8(coord.X))
-		b = append(b, uint8(coord.Y))
+func appendTileSnapshot(b []byte, snap map[Coord]PIDCounts) []byte {
+	// sort the coords for stable snapshot ordering
+	coords := make([]Coord, 0, len(snap))
+	for coord := range snap {
+		coords = append(coords, coord)
+	}
+	slices.SortFunc(coords, func(a, b Coord) int {
+		if a.Y != b.Y {
+			return a.Y - b.Y
+		}
+		return a.X - b.X
+	})
+
+	b = binary.LittleEndian.AppendUint16(b, uint16(len(coords)))
+	for _, coord := range coords {
+		playersOnTile := snap[coord]
+		b = append(b, uint8(coord.X), uint8(coord.Y))
+
+		pids := make([]PlayerID, 0, len(playersOnTile))
+		for pid := range playersOnTile {
+			pids = append(pids, pid)
+		}
+		slices.Sort(pids)
+
 		// Clamp, don't let the header and the entries actually written
 		// disagree — that would desync the decoder the same way an
 		// unclamped wraparound would.
-		nplayers := clampU8(len(playersOnTile))
+		nplayers := clampU8(len(pids))
 		b = append(b, nplayers)
-		written := 0
-		for playerID, orgCt := range playersOnTile {
-			if written >= int(nplayers) {
-				break
-			}
-			b = binary.LittleEndian.AppendUint16(b, uint16(playerID))
-			b = append(b, clampU8(orgCt))
-			written++
+		for _, pid := range pids[:int(nplayers)] {
+			b = binary.LittleEndian.AppendUint16(b, uint16(pid))
+			b = append(b, clampU8(playersOnTile[pid]))
 		}
 	}
 
 	return b
 }
 
-func encodeShared(w *World) []byte {
-	buf := make([]byte, 0, sharedHeaderSize+statsBlockSize+nTilesSize+approxTileBlockSize*len(w.orgsByPoint))
+func diffTileSnapshots(prev, cur map[Coord]PIDCounts) map[Coord]PIDCounts {
+	changes := make(map[Coord]PIDCounts)
+	set := func(coord Coord, pid PlayerID, n int) {
+		if changes[coord] == nil {
+			changes[coord] = make(PIDCounts)
+		}
+		changes[coord][pid] = n
+	}
+
+	for coord, curTile := range cur {
+		prevTile := prev[coord]
+		for pid, n := range curTile {
+			// A missing entry reads as 0, and a real count is never 0,
+			// so this covers both "new" and "changed".
+			if prevTile[pid] != n {
+				set(coord, pid, n)
+			}
+		}
+	}
+	for coord, prevTile := range prev {
+		curTile := cur[coord]
+		for pid := range prevTile {
+			if _, stillThere := curTile[pid]; !stillThere {
+				set(coord, pid, 0)
+			}
+		}
+	}
+
+	return changes
+}
+
+func applyDelta(base, changes map[Coord]PIDCounts) map[Coord]PIDCounts {
+	out := make(map[Coord]PIDCounts, len(base))
+	for coord, tile := range base {
+		cp := make(PIDCounts, len(tile))
+		maps.Copy(cp, tile)
+		out[coord] = cp
+	}
+
+	for coord, tile := range changes {
+		for pid, n := range tile {
+			if n == 0 {
+				if cur, ok := out[coord]; ok {
+					delete(cur, pid)
+					if len(cur) == 0 {
+						delete(out, coord)
+					}
+				}
+				continue
+			}
+			if out[coord] == nil {
+				out[coord] = make(PIDCounts)
+			}
+			out[coord][pid] = n
+		}
+	}
+
+	return out
+}
+
+func encodeShared(w *World, snap map[Coord]PIDCounts) []byte {
+	buf := make([]byte, 0, sharedHeaderSize+statsBlockSize+nTilesSize+approxTileBlockSize*len(snap))
 
 	buf = append(buf, msgTypeShared, wireVersion)
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(w.currentTick))
 
 	buf = appendStats(buf, w.stats)
 
-	buf = appendPlayersOrgsByTile(buf, w)
+	buf = appendTileSnapshot(buf, snap)
+
+	return buf
+}
+
+func encodeSharedDelta(w *World, baseTick uint64, changes map[Coord]PIDCounts) []byte {
+	buf := make([]byte, 0, deltaHeaderSize+statsBlockSize+nTilesSize+approxTileBlockSize*len(changes))
+
+	buf = append(buf, msgTypeSharedDelta, wireVersion)
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(w.currentTick))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(baseTick))
+
+	buf = appendStats(buf, w.stats)
+
+	buf = appendTileSnapshot(buf, changes)
 
 	return buf
 }
@@ -168,6 +251,13 @@ type decodedShared struct {
 	TileCounts map[Coord]PIDCounts
 }
 
+type decodedSharedDelta struct {
+	Tick     uint64
+	BaseTick uint64
+	Stats    Stats
+	Changes  map[Coord]PIDCounts
+}
+
 type decodedOrgPublic struct {
 	ID  uint32
 	PID uint16
@@ -227,6 +317,40 @@ func decodeShared(data []byte) (decodedShared, error) {
 	}
 
 	out.TileCounts = tileCounts
+	return out, nil
+}
+
+func decodeSharedDelta(data []byte) (decodedSharedDelta, error) {
+	var out decodedSharedDelta
+	if len(data) < deltaHeaderSize+nTilesSize+statsBlockSize {
+		return out, fmt.Errorf("shareddelta: truncated header (%d bytes)", len(data))
+	}
+	if data[0] != msgTypeSharedDelta {
+		return out, fmt.Errorf("shareddelta: bad msgType %d", data[0])
+	}
+	if data[1] != wireVersion {
+		return out, fmt.Errorf("shareddelta: unsupported version %d", data[1])
+	}
+	out.Tick = uint64(binary.LittleEndian.Uint32(data[2:6]))
+	out.BaseTick = uint64(binary.LittleEndian.Uint32(data[6:10]))
+
+	off := deltaHeaderSize
+	stats, err := readStats(data[off : off+statsBlockSize])
+	if err != nil {
+		return out, err
+	}
+	stats.Tick = out.Tick
+	out.Stats = stats
+	off += statsBlockSize
+
+	nTiles := int(binary.LittleEndian.Uint16(data[off : off+2]))
+	off += 2
+	changes, err := readPlayerCountsByTile(data[off:], nTiles)
+	if err != nil {
+		return out, err
+	}
+
+	out.Changes = changes
 	return out, nil
 }
 

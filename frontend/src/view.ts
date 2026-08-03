@@ -156,8 +156,8 @@ export const GameView = async () => {
   return {
     app,
     init,
-    updateTiles: (tiles: TileOrgCounts[]) => {
-      organisms.updateTiles(tiles);
+    updateTiles: (update: TileUpdate) => {
+      organisms.updateTiles(update);
     },
     getViewport: () => viewport,
   };

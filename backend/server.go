@@ -18,6 +18,11 @@ type Player struct {
 	writeErr  chan error
 	outbound  chan any // JSON messages (predict/follow replies) for the update loop, the sole conn writer.
 	following atomic.Pointer[OrgID]
+	// lastSentTick is the last world tick successfully written to this conn,
+	// used to choose between a delta and a full keyframe. Zero means nothing
+	// has been sent yet, so a fresh (or reconnected) Player always starts with
+	// a keyframe. Only update() touches it, hence no atomic.
+	lastSentTick uint64
 }
 
 type GameState struct {

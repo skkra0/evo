@@ -7,7 +7,7 @@ import {
   applyPredictResult,
   type JoinPayload,
 } from "./store.svelte";
-import { decodeOrg, decodeShared, msgTypeOf } from "./binaryCodec";
+import { decodeOrg, decodeShared, decodeSharedDelta, msgTypeOf } from "./binaryCodec";
 
 const WS_URL: string =
   (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://localhost:8080";
@@ -15,15 +15,20 @@ const WS_URL: string =
 const MSG_SHARED = 1;
 const MSG_ORG_PRIVATE = 2;
 const MSG_ORG_PUBLIC = 3;
+const MSG_SHARED_DELTA = 4;
 
 export type WsHandlers = {
   /** Fires once terrain arrives (again after a reconnect). */
   onWorldInit: (points: Point[][]) => void;
   /** Fires on each shared tick, for the Pixi per-tile marker layer. */
-  onTiles: (tiles: TileOrgCounts[]) => void;
+  onTiles: (update: TileUpdate) => void;
 };
 
 let socket: WebSocket | null = null;
+/** Bumped per connect(), captured by that attempt's handlers. Tile state is
+ *  now cumulative across messages, so a straggling frame from a superseded
+ *  socket must not patch the new connection's state. */
+let generation = 0;
 
 export const connect = (handlers: WsHandlers) => {
   game.connection = "connecting";
@@ -32,6 +37,7 @@ export const connect = (handlers: WsHandlers) => {
   ws.binaryType = "arraybuffer";
   socket = ws;
 
+  const myGeneration = ++generation;
   let initialized = false;
 
   ws.onopen = () => {
@@ -39,6 +45,8 @@ export const connect = (handlers: WsHandlers) => {
   };
 
   ws.onmessage = (e) => {
+    if (myGeneration !== generation) return; // superseded socket
+
     // First message is JSON init; predict/follow replies stay JSON text.
     if (typeof e.data === "string") {
       const msg = JSON.parse(e.data);
@@ -72,9 +80,22 @@ export const connect = (handlers: WsHandlers) => {
       try {
         const shared = decodeShared(buf);
         applySharedView(shared);
-        handlers.onTiles(shared.tiles);
+        handlers.onTiles({ type: "full", tiles: shared.tiles });
       } catch (err) {
         console.error("decode shared", err);
+      }
+      return;
+    }
+
+    if (kind === MSG_SHARED_DELTA) {
+      try {
+        const delta = decodeSharedDelta(buf);
+        // Stats ride on every frame in full, so this path is the same as a
+        // keyframe's; only the tile update is incremental.
+        applySharedView(delta);
+        handlers.onTiles({ type: "delta", changes: delta.changes });
+      } catch (err) {
+        console.error("decode shared delta", err);
       }
       return;
     }

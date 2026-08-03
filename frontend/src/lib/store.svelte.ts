@@ -72,9 +72,10 @@ export const initWorld = (points: Point[][], playerID: number) => {
   game.worldReady = true;
 };
 
-/** Apply a shared snapshot: stats + population history. Tile counts go
- *  straight to the Pixi marker layer (see ws.ts), not stored here. */
-export const applySharedView = (shared: SharedView) => {
+/** Apply a shared frame's stats + population history. Both keyframes and
+ *  deltas carry the stats block in full, so both land here; only tile counts
+ *  differ, and those go straight to the Pixi marker layer (see ws.ts). */
+export const applySharedView = (shared: { tick: number; stats: Stats }) => {
   game.tick = shared.tick;
   game.stats = shared.stats;
 

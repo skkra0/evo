@@ -77,67 +77,137 @@ export const Organisms = (
     };
   };
 
-  const updateTiles = (tiles: TileOrgCounts[]) => {
-    const seen = new Set<string>();
+  /** Authoritative per-tile counts, mirroring the server's snapshot. Deltas
+   *  patch this, so it — not the incoming message — is what gets rendered. */
+  const tileModel = new Map<string, Record<number, number>>();
+  /** Swatch keys per tile, so one tile can be re-rendered or torn down without
+   *  scanning every swatch on the board. */
+  const renderedByTile = new Map<string, Set<string>>();
+  const tileKey = (x: number, y: number) => `${x},${y}`;
+
+  /** Destroys everything drawn for one tile. */
+  const removeTile = (x: number, y: number) => {
+    const tKey = tileKey(x, y);
+    for (const key of renderedByTile.get(tKey) ?? []) {
+      rendered.get(key)?.destroy();
+      rendered.delete(key);
+      // layoutKey is a prefix of swatchKey (tile+player, minus the slot).
+      layouts.delete(key.slice(0, key.lastIndexOf(",")));
+    }
+    renderedByTile.delete(tKey);
+    tileModel.delete(tKey);
+  };
+
+  /** Draws one tile from scratch off the model. Slot positions depend on the
+   *  tile's *total* occupant count, so a single player's count changing means
+   *  redrawing every dot on that tile, not just theirs. */
+  const renderTile = (x: number, y: number) => {
+    const tKey = tileKey(x, y);
+    const counts = tileModel.get(tKey);
+    if (!counts) return;
+
+    const playerIDs = Object.keys(counts)
+      .map(Number)
+      .sort((a, b) => a - b);
+
+    // One dot per organism (not per player), matching pre-follow-protocol
+    // density: a player with several orgs on a tile still shows that many dots.
+    const slots: number[] = [];
+    for (const playerID of playerIDs) {
+      for (let i = 0; i < counts[playerID]; i++) slots.push(playerID);
+    }
+
+    const stale = renderedByTile.get(tKey) ?? new Set<string>();
+    const live = new Set<string>();
     const seenLayouts = new Set<string>();
 
+    const bySlotIndex = new Map<number, number>(); // playerID -> next slot index
+    slots.forEach((playerID, index) => {
+      const slot = bySlotIndex.get(playerID) ?? 0;
+      bySlotIndex.set(playerID, slot + 1);
+
+      const key = swatchKey(x, y, playerID, slot);
+      live.add(key);
+
+      let swatch = rendered.get(key);
+      if (!swatch) {
+        swatch = Swatch({ x, y }, playerID, slot);
+        rendered.set(key, swatch);
+        container.addChild(swatch);
+      }
+
+      const owned = playerID === game.playerID;
+      const layout = getMarkerLayout(index, slots.length);
+      const r = layout.size / 2;
+      swatch
+        .clear()
+        .circle(0, 0, r)
+        .fill(owned ? OWNED_COLOR : playerColor(playerID));
+      if (owned) {
+        swatch.circle(0, 0, r - 1).stroke({ color: 0xffffff, width: 1.5, alpha: 0.9 });
+      }
+      swatch.x = x * cellSize + layout.centerX;
+      swatch.y = y * cellSize + layout.centerY;
+
+      const lKey = layoutKey(x, y, playerID);
+      if (!seenLayouts.has(lKey)) {
+        seenLayouts.add(lKey);
+        layouts.set(lKey, { cx: swatch.x, cy: swatch.y, r });
+      }
+    });
+
+    // Drop dots this tile no longer needs (its population shrank).
+    for (const key of stale) {
+      if (live.has(key)) continue;
+      rendered.get(key)?.destroy();
+      rendered.delete(key);
+      const lKey = key.slice(0, key.lastIndexOf(","));
+      if (!seenLayouts.has(lKey)) layouts.delete(lKey);
+    }
+    renderedByTile.set(tKey, live);
+  };
+
+  /** Full snapshot: rebuild the model, then reconcile every tile. Always safe
+   *  to call, so it doubles as the recovery path after a gap or reconnect. */
+  const applyFull = (tiles: TileOrgCounts[]) => {
+    const gone = new Set(tileModel.keys());
+    for (const tile of tiles) gone.delete(tileKey(tile.x, tile.y));
+    for (const tKey of gone) {
+      const [x, y] = tKey.split(",").map(Number);
+      removeTile(x, y);
+    }
+
     for (const tile of tiles) {
-      const playerIDs = Object.keys(tile.counts)
-        .map(Number)
-        .sort((a, b) => a - b);
+      tileModel.set(tileKey(tile.x, tile.y), { ...tile.counts });
+      renderTile(tile.x, tile.y);
+    }
+  };
 
-      // One dot per organism (not per player), matching pre-follow-protocol
-      // density: a player with several orgs on a tile still shows that many dots.
-      const slots: number[] = [];
-      for (const playerID of playerIDs) {
-        for (let i = 0; i < tile.counts[playerID]; i++) slots.push(playerID);
+  /** Incremental update: patch the model, then redraw only touched tiles. */
+  const applyDelta = (changes: TileOrgCounts[]) => {
+    for (const tile of changes) {
+      const tKey = tileKey(tile.x, tile.y);
+      const counts = { ...(tileModel.get(tKey) ?? {}) };
+
+      for (const [pidStr, n] of Object.entries(tile.counts)) {
+        const pid = Number(pidStr);
+        // 0 means the player left; a real count is always >= 1.
+        if (n === 0) delete counts[pid];
+        else counts[pid] = n;
       }
 
-      const bySlotIndex = new Map<number, number>(); // playerID -> next slot index
-      slots.forEach((playerID, index) => {
-        const slot = bySlotIndex.get(playerID) ?? 0;
-        bySlotIndex.set(playerID, slot + 1);
-
-        const key = swatchKey(tile.x, tile.y, playerID, slot);
-        seen.add(key);
-
-        let swatch = rendered.get(key);
-        if (!swatch) {
-          swatch = Swatch({ x: tile.x, y: tile.y }, playerID, slot);
-          rendered.set(key, swatch);
-          container.addChild(swatch);
-        }
-
-        const owned = playerID === game.playerID;
-        const layout = getMarkerLayout(index, slots.length);
-        const r = layout.size / 2;
-        swatch
-          .clear()
-          .circle(0, 0, r)
-          .fill(owned ? OWNED_COLOR : playerColor(playerID));
-        if (owned) {
-          swatch.circle(0, 0, r - 1).stroke({ color: 0xffffff, width: 1.5, alpha: 0.9 });
-        }
-        swatch.x = tile.x * cellSize + layout.centerX;
-        swatch.y = tile.y * cellSize + layout.centerY;
-
-        const lKey = layoutKey(tile.x, tile.y, playerID);
-        if (!seenLayouts.has(lKey)) {
-          seenLayouts.add(lKey);
-          layouts.set(lKey, { cx: swatch.x, cy: swatch.y, r });
-        }
-      });
-    }
-
-    for (const [key, swatch] of rendered.entries()) {
-      if (!seen.has(key)) {
-        swatch.destroy();
-        rendered.delete(key);
+      if (Object.keys(counts).length === 0) {
+        removeTile(tile.x, tile.y);
+        continue;
       }
+      tileModel.set(tKey, counts);
+      renderTile(tile.x, tile.y);
     }
-    for (const key of layouts.keys()) {
-      if (!seenLayouts.has(key)) layouts.delete(key);
-    }
+  };
+
+  const updateTiles = (update: TileUpdate) => {
+    if (update.type === "full") applyFull(update.tiles);
+    else applyDelta(update.changes);
   };
 
   return {

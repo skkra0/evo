@@ -80,6 +80,24 @@ type SharedView = {
   stats: Stats;
 };
 
+/**
+ * Incremental update to the previous tick's tile state. `changes` holds only
+ * the tiles that changed, with absolute per-player counts; a count of 0 means
+ * that player no longer has organisms on that tile.
+ */
+type SharedDelta = {
+  type: "sharedDelta";
+  tick: number;
+  baseTick: number;
+  changes: TileOrgCounts[];
+  stats: Stats;
+};
+
+/** Either kind of shared-state update, as handed to the marker layer. */
+type TileUpdate =
+  | { type: "full"; tiles: TileOrgCounts[] }
+  | { type: "delta"; changes: TileOrgCounts[] };
+
 /** Outbound follow request (action: 2). Coord null unfollows. */
 type FollowPayload = {
   coord: Coord | null;

@@ -4,8 +4,42 @@ import (
 	"bytes"
 	"compress/flate"
 	"fmt"
+	"reflect"
 	"testing"
 )
+
+// newBenchWorld builds the shared measurement scenario: a fully-maxed-resource
+// map (so population reaches the map's carrying capacity rather than being
+// limited by terrain) seeded with numPlayers players spread across it, all
+// sharing one genome. This is a worst-case density scenario, which is the
+// right basis for a bandwidth ceiling.
+func newBenchWorld(t *testing.T, numPlayers, width, height int) *World {
+	t.Helper()
+
+	w := NewWorld(0, width, height)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			w.resources[y][x] = Resources{Nutrition: MaxResource, Water: MaxResource}
+		}
+	}
+
+	genes := Genes{Metabolism: 5, Aggression: 1, InitialResources: 3, MaxHPGrowth: 5, Offspring: 2, WaterPreference: 10}
+	if err := genes.validateOnJoin(); err != nil {
+		t.Fatalf("genome invalid: %v", err)
+	}
+	for i := 0; i < numPlayers; i++ {
+		ja := JoinPayload{
+			PID:   PlayerID(i + 1),
+			Stats: genes,
+			X:     (i * width) / numPlayers,
+			Y:     (i * height) / numPlayers,
+		}
+		if err := ja.Apply(&w); err != nil {
+			t.Fatalf("join %d failed: %v", i, err)
+		}
+	}
+	return &w
+}
 
 // compressedSize replicates gorilla/websocket's permessage-deflate framing
 // exactly: server.go never calls SetCompressionLevel, so the wire uses the
@@ -45,36 +79,7 @@ func TestBandwidthEstimate(t *testing.T) {
 	const numPlayers = 20
 	const numTicks = 1500
 
-	w := NewWorld(0, width, height)
-
-	// Max out every tile's nutrition and water.
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			w.resources[y][x] = Resources{Nutrition: MaxResource, Water: MaxResource}
-		}
-	}
-
-	genes := Genes{
-		Metabolism:       5,
-		Aggression:       1,
-		InitialResources: 3,
-		MaxHPGrowth:      5,
-		Offspring:        2,
-		WaterPreference:  10,
-	}
-	if err := genes.validateOnJoin(); err != nil {
-		t.Fatalf("genome invalid: %v", err)
-	}
-
-	// Spread the 20 players out across the map so they start on distinct tiles.
-	for i := 0; i < numPlayers; i++ {
-		x := (i * width) / numPlayers
-		y := (i * height) / numPlayers
-		ja := JoinPayload{PID: PlayerID(i + 1), Stats: genes, X: x, Y: y}
-		if err := ja.Apply(&w); err != nil {
-			t.Fatalf("join %d failed: %v", i, err)
-		}
-	}
+	w := newBenchWorld(t, numPlayers, width, height)
 
 	const totalTiles = width * height
 	const warmupTicks = 500 // let population reach steady state before sampling
@@ -83,7 +88,7 @@ func TestBandwidthEstimate(t *testing.T) {
 	var sumShared, sumCompressed, sampleCount int
 	for i := 0; i < numTicks; i++ {
 		w.tick()
-		shared := encodeShared(&w)
+		shared := encodeShared(w, buildTileSnapshot(w))
 		l := len(shared)
 		if i >= warmupTicks {
 			sumShared += l
@@ -149,13 +154,103 @@ func steadyStateSharedBytes(t *testing.T, numPlayers, numTicks, warmupTicks int)
 	for i := 0; i < numTicks; i++ {
 		w.tick()
 		if i >= warmupTicks {
-			shared := encodeShared(&w)
+			shared := encodeShared(&w, buildTileSnapshot(&w))
 			sumRaw += float64(len(shared))
 			sumCompressed += float64(compressedSize(shared))
 			count++
 		}
 	}
 	return sumRaw / float64(count), sumCompressed / float64(count), len(w.orgs), len(w.orgsByPoint)
+}
+
+// TestDeltaEncodingMeasured reports the real bandwidth saving of the delta
+// encoding by encoding actual delta frames against consecutive ticks'
+// canonical snapshots — no estimation. It also verifies, every sampled tick,
+// that applying the delta to the previous tick's decoded state reproduces the
+// current keyframe exactly, so the reported saving is only ever quoted for a
+// stream that is actually correct.
+func TestDeltaEncodingMeasured(t *testing.T) {
+	const width, height = 40, 25
+	const numPlayers = 20
+	const numTicks = 1500
+	const warmupTicks = 500
+	const ticksPerMonth = 2 * 60 * 60 * 24 * 30
+
+	w := newBenchWorld(t, numPlayers, width, height)
+
+	var prevSnap, prevDecoded map[Coord]PIDCounts
+	var totalEntries, changedEntries, sampleTicks int
+	var sumRaw, sumCompressed, sumDelta, sumDeltaCompressed float64
+
+	for i := 0; i < numTicks; i++ {
+		w.tick()
+
+		cur := buildTileSnapshot(w)
+		keyframe := encodeShared(w, cur)
+		changes := diffTileSnapshots(prevSnap, cur)
+		delta := encodeSharedDelta(w, w.currentTick-1, changes)
+
+		if i >= warmupTicks && prevDecoded != nil {
+			decodedDelta, err := decodeSharedDelta(delta)
+			if err != nil {
+				t.Fatalf("tick %d: %v", w.currentTick, err)
+			}
+			decodedKey, err := decodeShared(keyframe)
+			if err != nil {
+				t.Fatalf("tick %d: %v", w.currentTick, err)
+			}
+			// The measurement is only meaningful if the stream is correct.
+			applied := applyDelta(prevDecoded, decodedDelta.Changes)
+			if !reflect.DeepEqual(applied, decodedKey.TileCounts) {
+				t.Fatalf("tick %d: delta applied to prior state diverged from keyframe", w.currentTick)
+			}
+
+			for _, tile := range cur {
+				totalEntries += len(tile)
+			}
+			for _, tile := range changes {
+				changedEntries += len(tile)
+			}
+			sampleTicks++
+			sumRaw += float64(len(keyframe))
+			sumCompressed += float64(compressedSize(keyframe))
+			sumDelta += float64(len(delta))
+			sumDeltaCompressed += float64(compressedSize(delta))
+
+			prevDecoded = decodedKey.TileCounts
+		} else if i >= warmupTicks-1 {
+			decodedKey, err := decodeShared(keyframe)
+			if err != nil {
+				t.Fatalf("tick %d: %v", w.currentTick, err)
+			}
+			prevDecoded = decodedKey.TileCounts
+		}
+
+		prevSnap = cur
+	}
+
+	n := float64(sampleTicks)
+	avgRaw, avgCompressed := sumRaw/n, sumCompressed/n
+	avgDelta, avgDeltaCompressed := sumDelta/n, sumDeltaCompressed/n
+
+	fmt.Printf("\n=== Delta encoding, measured (20 players, 40x25 map, steady state) ===\n")
+	fmt.Printf("avg (tile,player) entries/tick: %.0f\n", float64(totalEntries)/n)
+	fmt.Printf("avg changed entries/tick:       %.0f\n", float64(changedEntries)/n)
+	fmt.Printf("entry churn rate:               %.1f%%\n", 100*float64(changedEntries)/float64(totalEntries))
+	fmt.Printf("\nkeyframe: raw=%.0fB compressed=%.0fB\n", avgRaw, avgCompressed)
+	fmt.Printf("delta:    raw=%.0fB compressed=%.0fB\n", avgDelta, avgDeltaCompressed)
+	fmt.Printf("delta vs keyframe: %.0f%% raw, %.0f%% compressed-vs-compressed\n",
+		100*avgDelta/avgRaw, 100*avgDeltaCompressed/avgCompressed)
+
+	// Per-player monthly cost, accounting for the periodic keyframe that
+	// interrupts the delta stream every periodicKeyframeInterval ticks.
+	keyEvery := float64(periodicKeyframeInterval)
+	blendedCompressed := (avgCompressed + (keyEvery-1)*avgDeltaCompressed) / keyEvery
+	before := avgCompressed * ticksPerMonth
+	after := blendedCompressed * ticksPerMonth
+	fmt.Printf("\nwith a keyframe every %d ticks, compressed avg/tick: %.0fB\n", periodicKeyframeInterval, blendedCompressed)
+	fmt.Printf("GB/mo/player: %.2f -> %.2f (%.1fx less)\n", before/1e9, after/1e9, before/after)
+	fmt.Printf("GB/mo/map (x%d): %.2f -> %.2f\n", numPlayers, before*numPlayers/1e9, after*numPlayers/1e9)
 }
 
 // TestBandwidthSweep sweeps players-per-map to see how the shared payload

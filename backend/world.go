@@ -24,6 +24,11 @@ type World struct {
 	latestView   atomic.Pointer[WorldView]
 	killPlayer   chan PlayerID
 	stats        Stats
+	// prevTileSnapshot is the previous tick's canonical tile snapshot, the
+	// baseline each tick's delta is computed against. Only a single tick of
+	// lookback is kept: a connection that falls further behind than that gets
+	// a keyframe instead (see Player.update).
+	prevTileSnapshot map[Coord]PIDCounts
 }
 
 type Stats struct {
@@ -61,7 +66,12 @@ type WorldView struct {
 	tick         uint64
 	orgs         map[OrgID]Org
 	orgsByPlayer map[PlayerID]OrgIDSet
-	sharedView   *websocket.PreparedMessage
+	// Both frames are built once per tick and broadcast as-is to every
+	// connection: the delta is relative to tick-1, which every synced client
+	// shares, so no per-connection encoding is needed. Each connection just
+	// picks one based on how far behind it is.
+	sharedKeyframe  *websocket.PreparedMessage
+	sharedDeltaView *websocket.PreparedMessage
 }
 
 func (w *World) Run() {
@@ -158,18 +168,29 @@ func (w *World) tick() {
 }
 
 func (w *World) getWorldView() WorldView {
-	sharedBytes := encodeShared(w)
-	sharedView, err := websocket.NewPreparedMessage(websocket.BinaryMessage, sharedBytes)
-	if err != nil {
-		panic(err) // this should never happen
+	prepare := func(b []byte) *websocket.PreparedMessage {
+		pm, err := websocket.NewPreparedMessage(websocket.BinaryMessage, b)
+		if err != nil {
+			panic(err) // this should never happen
+		}
+		return pm
 	}
 
+	// One canonical snapshot feeds both encoders, so the keyframe and the
+	// delta can never be built from differently-ordered or differently-timed
+	// views of the world.
+	cur := buildTileSnapshot(w)
+	changes := diffTileSnapshots(w.prevTileSnapshot, cur)
+
 	wv := WorldView{
-		tick:         w.currentTick,
-		orgs:         make(map[OrgID]Org),
-		orgsByPlayer: make(map[PlayerID]OrgIDSet),
-		sharedView:   sharedView,
+		tick:            w.currentTick,
+		orgs:            make(map[OrgID]Org),
+		orgsByPlayer:    make(map[PlayerID]OrgIDSet),
+		sharedKeyframe:  prepare(encodeShared(w, cur)),
+		sharedDeltaView: prepare(encodeSharedDelta(w, w.currentTick-1, changes)),
 	}
+
+	w.prevTileSnapshot = cur
 
 	maps.Copy(wv.orgs, w.orgs)
 
