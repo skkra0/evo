@@ -3,7 +3,6 @@ package sim
 import (
 	"encoding/json"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -80,8 +79,10 @@ func selectSharedFrame(wv *WorldView, lastSentTick uint64) *websocket.PreparedMe
 }
 
 func (p *Player) update() {
+	// A failed write ends this connection, nothing more. Reclaiming the
+	// player's organisms is the grace period's job (see World.reapAbsent) —
+	// killing them here meant a ten-second write deadline could wipe a lineage.
 	handleWriteErr := func(err error) {
-		game.worlds[p.worldID].killPlayer <- p.PlayerID
 		p.writeErr <- err
 	}
 	ticker := time.NewTicker(500 * time.Millisecond)
@@ -141,8 +142,10 @@ func (p *Player) handleMessage(data []byte) error {
 			return err
 		}
 		ja.PID = p.PlayerID
-		log.Printf("join action: %+v", ja)
 		game.worlds[p.worldID].actions <- ja
+		return nil
+	case Abandon:
+		game.worlds[p.worldID].actions <- AbandonPayload{PID: p.PlayerID}
 		return nil
 	case Predict:
 		var payload PredictPayload
@@ -181,7 +184,6 @@ func (p *Player) handleMessage(data []byte) error {
 func (p *Player) readLoop() error {
 	for {
 		_, message, err := p.conn.ReadMessage()
-		log.Printf("read message: %s", message)
 		if err != nil {
 			return err
 		}

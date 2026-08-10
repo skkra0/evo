@@ -2,7 +2,7 @@ import "./app.css";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { GameView } from "./view";
-import { connect, type WsHandlers } from "./lib/ws";
+import { connect, reconnectNow, type WsHandlers } from "./lib/ws";
 
 const game = await GameView();
 
@@ -13,7 +13,7 @@ const handlers: WsHandlers = {
 
 mount(App, {
   target: document.querySelector("#app")!,
-  props: { reconnect: () => connect(handlers) },
+  props: { reconnect: reconnectNow },
 });
 
 connect(handlers);

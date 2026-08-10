@@ -14,6 +14,22 @@
     ></div>
     <p class="text-sm text-ink-secondary">Connecting to world…</p>
   </div>
+{:else if game.connection === "reconnecting"}
+  <!-- Non-blocking on purpose: the last rendered frame stays visible, so a
+       brief drop reads as a pause rather than the world disappearing. -->
+  <div class="fixed bottom-4 left-1/2 z-50 -translate-x-1/2">
+    <div class="panel flex items-center gap-3 py-2 pr-2 pl-4">
+      <div
+        class="size-3.5 animate-spin rounded-full border-2 border-surface-3 border-t-warning"
+        role="status"
+        aria-label="Reconnecting"
+      ></div>
+      <span class="text-xs text-ink-secondary">
+        Reconnecting… <span class="text-ink-muted">attempt {game.reconnectAttempt}</span>
+      </span>
+      <Button variant="ghost" size="sm" onclick={reconnect}>Retry now</Button>
+    </div>
+  </div>
 {:else if game.connection === "closed"}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-surface-0/70 backdrop-blur-sm">
     <div class="panel flex w-80 flex-col items-center gap-4 p-6 text-center">
@@ -25,7 +41,8 @@
         <span class="text-sm font-semibold">Connection lost</span>
       </div>
       <p class="text-xs text-ink-secondary">
-        The link to the simulation server was closed. Your organisms live on without you.
+        We couldn't reach the simulation server. Your organisms survive for a few minutes without
+        you — reconnect soon and you'll pick up where you left off.
       </p>
       <Button class="w-full" onclick={reconnect}>Reconnect</Button>
     </div>

@@ -15,6 +15,25 @@ type Coord struct {
 	X, Y int
 }
 
+// GracePeriodTicks is how long a disconnected player's organisms survive
+// before being reclaimed. At the 500ms tick in Run that is five minutes —
+// long enough that a tunnel, a sleeping laptop, or a wifi handoff costs the
+// player nothing, short enough that genuinely abandoned lineages stop
+// crowding the map.
+const GracePeriodTicks = 600
+
+// presenceEntry tracks whether a player currently holds a connection, and if
+// not, when they lost it. Only the world goroutine touches this.
+type presenceEntry struct {
+	connected          bool
+	disconnectedAtTick uint64
+}
+
+type presenceEvent struct {
+	pid       PlayerID
+	connected bool
+}
+
 type World struct {
 	baseWorld
 	ID           int
@@ -22,8 +41,12 @@ type World struct {
 	orgsByPlayer map[PlayerID]OrgIDSet
 	actions      chan Action
 	latestView   atomic.Pointer[WorldView]
-	killPlayer   chan PlayerID
-	stats        Stats
+	presence     map[PlayerID]presenceEntry
+	// presenceEvents is buffered so tearing down a connection never blocks on
+	// the world goroutine — a disconnect is reported from the failing writer,
+	// which has no business waiting for a tick to finish.
+	presenceEvents chan presenceEvent
+	stats          Stats
 	// prevTileSnapshot is the previous tick's canonical tile snapshot, the
 	// baseline each tick's delta is computed against. Only a single tick of
 	// lookback is kept: a connection that falls further behind than that gets
@@ -53,12 +76,13 @@ type TickStats struct {
 
 func NewWorld(ID int, worldWidth int, worldHeight int) World {
 	return World{
-		baseWorld:    newBaseWorld(generateResources(worldWidth, worldHeight), 0),
-		ID:           ID,
-		orgsByPlayer: map[PlayerID]OrgIDSet{},
-		actions:      make(chan Action),
-		latestView:   atomic.Pointer[WorldView]{},
-		killPlayer:   make(chan PlayerID),
+		baseWorld:      newBaseWorld(generateResources(worldWidth, worldHeight), 0),
+		ID:             ID,
+		orgsByPlayer:   map[PlayerID]OrgIDSet{},
+		actions:        make(chan Action),
+		latestView:     atomic.Pointer[WorldView]{},
+		presence:       map[PlayerID]presenceEntry{},
+		presenceEvents: make(chan presenceEvent, 64),
 	}
 }
 
@@ -73,12 +97,13 @@ func NewIdealWorld(ID int, worldWidth int, worldHeight int) World {
 	}
 
 	return World{
-		baseWorld:    newBaseWorld(resources, 0),
-		ID:           ID,
-		orgsByPlayer: map[PlayerID]OrgIDSet{},
-		actions:      make(chan Action),
-		latestView:   atomic.Pointer[WorldView]{},
-		killPlayer:   make(chan PlayerID),
+		baseWorld:      newBaseWorld(resources, 0),
+		ID:             ID,
+		orgsByPlayer:   map[PlayerID]OrgIDSet{},
+		actions:        make(chan Action),
+		latestView:     atomic.Pointer[WorldView]{},
+		presence:       map[PlayerID]presenceEntry{},
+		presenceEvents: make(chan presenceEvent, 64),
 	}
 }
 
@@ -106,8 +131,8 @@ func (w *World) Run() {
 			if err := action.Apply(w); err != nil {
 				fmt.Printf("failed to apply action: %v\n", err)
 			}
-		case p := <-w.killPlayer:
-			w.killOrgsByPlayer(p)
+		case e := <-w.presenceEvents:
+			w.applyPresence(e)
 		}
 	}
 }
@@ -120,6 +145,10 @@ func (w *World) tick() {
 
 	allTimeStats := &w.stats.AllTimeStats
 	avgGenes := &w.stats.TickStats.AvgGenes
+
+	// Reclaim abandoned lineages before stepping, so this tick's stats and
+	// view already reflect the removal.
+	w.reapAbsent()
 
 	newOrgs, deaths := w.step()
 	TickStats.AvgOffspring = float64(len(newOrgs))
@@ -225,11 +254,55 @@ func (w *World) getWorldView() WorldView {
 
 func (w *World) killOrgsByPlayer(p PlayerID) {
 	for id := range w.orgsByPlayer[p] {
-		delete(w.orgsByPoint[Coord{X: w.orgs[id].X, Y: w.orgs[id].Y}], id)
+		c := Coord{X: w.orgs[id].X, Y: w.orgs[id].Y}
+		delete(w.orgsByPoint[c], id)
+		// Drop the tile's set once it empties, matching baseWorld.step. Left
+		// behind, these accumulate one empty map per tile a lineage ever
+		// occupied — cheap to ignore when this ran only on disconnect, not
+		// now that ending a lineage is a button.
+		if len(w.orgsByPoint[c]) == 0 {
+			delete(w.orgsByPoint, c)
+		}
 		delete(w.orgsByPlayer[p], id)
 		delete(w.orgs, id)
 	}
 	delete(w.orgsByPlayer, p)
+}
+
+// applyPresence records a connect/disconnect. Connecting cancels any pending
+// reap, which is the whole point: a client that comes back inside the grace
+// window keeps everything.
+func (w *World) applyPresence(e presenceEvent) {
+	if e.connected {
+		w.presence[e.pid] = presenceEntry{connected: true}
+		return
+	}
+	w.presence[e.pid] = presenceEntry{connected: false, disconnectedAtTick: w.currentTick}
+}
+
+// reapAbsent kills the lineages of players who have been gone longer than the
+// grace period.
+func (w *World) reapAbsent() {
+	for pid, entry := range w.presence {
+		if entry.connected || w.currentTick-entry.disconnectedAtTick < GracePeriodTicks {
+			continue
+		}
+		w.killOrgsByPlayer(pid)
+		delete(w.presence, pid)
+	}
+}
+
+// SetPresence reports a connect or disconnect to the world. It never blocks:
+// the channel is buffered, and a full buffer means the world is so far behind
+// that dropping a presence update is the least of the problems. A dropped
+// disconnect costs a lineage its reap until the player returns and leaves
+// again; a dropped connect is corrected by the next event.
+func (w *World) SetPresence(pid PlayerID, connected bool) {
+	select {
+	case w.presenceEvents <- presenceEvent{pid: pid, connected: connected}:
+	default:
+		fmt.Printf("world %d: presence buffer full, dropped %v for player %d\n", w.ID, connected, pid)
+	}
 }
 
 func (w *World) SendAction(action Action) {

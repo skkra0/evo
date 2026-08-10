@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"log"
 	"math/rand"
 	"net/http"
@@ -17,7 +18,23 @@ type webSocketHandler struct {
 	numWorlds    int
 }
 
+// identify resolves the connection's player from its resume token, falling
+// back to a fresh identity in a random world. A token that is missing,
+// malformed, tampered with, or names a world that no longer exists is treated
+// identically: this is a new player.
+func (wsh webSocketHandler) identify(r *http.Request) (pid sim.PlayerID, worldID int, resumed bool) {
+	if token := r.URL.Query().Get("token"); token != "" {
+		if pid, worldID, ok := sim.ParseToken(token); ok && worldID >= 0 && worldID < wsh.numWorlds {
+			return pid, worldID, true
+		}
+		log.Println("ignoring unusable resume token")
+	}
+	return sim.PlayerID(wsh.nextPlayerID.Add(1)), rand.Intn(wsh.numWorlds), false
+}
+
 func (wsh webSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	pid, worldID, resumed := wsh.identify(r)
+
 	c, err := wsh.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("error %s when upgrading to ws", err)
@@ -30,13 +47,19 @@ func (wsh webSocketHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.Close()
 	}()
 
-	playerID := sim.PlayerID(wsh.nextPlayerID.Add(1))
-	sim.HandleClient(c, playerID, rand.Intn(wsh.numWorlds))
+	sim.HandleClient(c, pid, worldID, resumed)
 }
 
 func main() {
-	worlds := 1
-	sim.StartGame(worlds, 40, 25)
+	var worlds, width, height int
+	var ideal bool
+	flag.IntVar(&worlds, "worlds", 1, "number of worlds to simulate")
+	flag.IntVar(&width, "width", 40, "world width in tiles")
+	flag.IntVar(&height, "height", 25, "world height in tiles")
+	flag.BoolVar(&ideal, "ideal", false, "maxed resources on every tile, so populations reach carrying capacity in seconds (development only)")
+	flag.Parse()
+
+	sim.StartGame(worlds, width, height, ideal)
 	webSocketHandler := webSocketHandler{
 		upgrader: websocket.Upgrader{
 			EnableCompression: true,

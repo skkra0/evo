@@ -2,6 +2,7 @@
   import { game } from "$lib/store.svelte";
   import Hud from "$lib/components/Hud.svelte";
   import JoinDialog from "$lib/components/JoinDialog.svelte";
+  import LineageDialog from "$lib/components/LineageDialog.svelte";
   import OrganismPopup from "$lib/components/OrganismPopup.svelte";
   import TileTooltip from "$lib/components/TileTooltip.svelte";
   import ConnectionOverlay from "$lib/components/ConnectionOverlay.svelte";
@@ -17,6 +18,7 @@
 
 <Hud />
 <JoinDialog />
+<LineageDialog />
 <OrganismPopup />
 <TileTooltip />
 <ConnectionOverlay {reconnect} />

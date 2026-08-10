@@ -25,11 +25,19 @@ type GameState struct {
 	worlds []World
 }
 
-func NewGameState(worlds int, worldWidth int, worldHeight int) GameState {
+// NewGameState builds the worlds the server will run. ideal swaps generated
+// terrain for maxed-out resources everywhere (NewIdealWorld), which drives a
+// population to carrying capacity in seconds — useful when exercising
+// population-dependent behaviour by hand, not for real play.
+func NewGameState(worlds int, worldWidth int, worldHeight int, ideal bool) GameState {
 	gs := GameState{}
 	gs.worlds = make([]World, worlds)
 	for i := range worlds {
-		gs.worlds[i] = NewWorld(i, worldWidth, worldHeight)
+		if ideal {
+			gs.worlds[i] = NewIdealWorld(i, worldWidth, worldHeight)
+		} else {
+			gs.worlds[i] = NewWorld(i, worldWidth, worldHeight)
+		}
 	}
 	return gs
 }
@@ -42,7 +50,7 @@ func (gs *GameState) Run() {
 
 var game GameState
 
-func StartGame(worlds, worldWidth, worldHeight int) {
-	game = NewGameState(worlds, worldWidth, worldHeight)
+func StartGame(worlds, worldWidth, worldHeight int, ideal bool) {
+	game = NewGameState(worlds, worldWidth, worldHeight, ideal)
 	game.Run()
 }

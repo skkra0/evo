@@ -1,4 +1,4 @@
-export type ConnectionStatus = "connecting" | "open" | "closed";
+export type ConnectionStatus = "connecting" | "reconnecting" | "open" | "closed";
 export type JoinPayload = { stats: Genes; x: number; y: number };
 export type FollowStatus = "idle" | "pending" | "active" | "error";
 
@@ -6,16 +6,29 @@ const POP_HISTORY_LIMIT = 120;
 
 export const game = $state({
   connection: "connecting" as ConnectionStatus,
+  /** Retry number while reconnecting, for the overlay's progress copy. */
+  reconnectAttempt: 0,
   worldReady: false,
   tick: 0,
   stats: null as Stats | null,
   populationHistory: [] as { tick: number; count: number }[],
   playerID: -1,
 
+  /**
+   * True when the server accepted our resume token, meaning the organisms we
+   * had before the drop may still be alive. Cleared once the player answers
+   * the resume prompt (see LineageDialog).
+   */
+  resumed: false,
+  /** How many organisms this player currently owns; see applyOwnedTiles. */
+  ownedCount: 0,
+
   /** Join dialog + pick-spawn-on-map flow */
   joinOpen: false,
   picking: false,
   spawnAt: null as { x: number; y: number } | null,
+  /** Confirmation before ending the current lineage. */
+  endLineageOpen: false,
 
   /** Latest lineage-success estimate for the spawn dialog */
   predictStatus: "idle" as PredictStatus,
@@ -61,15 +74,96 @@ export const world = {
   cols: 0,
 };
 
+/**
+ * This player's organism count per tile, keyed "x,y". The full cumulative tile
+ * model lives in the Pixi marker layer (organisms.ts); the UI only needs to
+ * know whether *we* have a lineage, so we keep just our own slice of it here.
+ * Not reactive — game.ownedCount is the reactive view of it.
+ */
+const ownedTiles = new Map<string, number>();
+
 export const getPoint = (row: number, col: number): Point | undefined =>
   world.points[row]?.[col];
 
-export const initWorld = (points: Point[][], playerID: number) => {
+export const initWorld = (
+  points: Point[][],
+  playerID: number,
+  resumed: boolean,
+) => {
   world.points = points;
   world.rows = points.length;
   world.cols = points[0]?.length ?? 0;
   game.playerID = playerID;
+  game.resumed = resumed;
   game.worldReady = true;
+};
+
+/**
+ * Track how many organisms this player owns, from the same tile stream the
+ * marker layer consumes.
+ *
+ * Delta entries carry absolute per-(tile, player) counts rather than
+ * increments, so a running total only needs each tile's previous value — no
+ * second copy of the whole world.
+ */
+export const applyOwnedTiles = (update: TileUpdate) => {
+  const mine = game.playerID;
+
+  if (update.type === "full") {
+    ownedTiles.clear();
+    let total = 0;
+    for (const tile of update.tiles) {
+      const n = tile.counts[mine] ?? 0;
+      if (n > 0) {
+        ownedTiles.set(`${tile.x},${tile.y}`, n);
+        total += n;
+      }
+    }
+    game.ownedCount = total;
+  } else {
+    for (const tile of update.changes) {
+      if (!(mine in tile.counts)) continue;
+      const key = `${tile.x},${tile.y}`;
+      // 0 means we left the tile; a real count is always >= 1.
+      const next = tile.counts[mine];
+      game.ownedCount += next - (ownedTiles.get(key) ?? 0);
+      if (next > 0) ownedTiles.set(key, next);
+      else ownedTiles.delete(key);
+    }
+  }
+
+  // Owning nothing settles the resume question: there is no lineage left to
+  // resume. Checked here rather than only on a keyframe because a lineage
+  // usually dies out via deltas — including while the prompt is on screen,
+  // where the dialog closes itself without telling us. A stale `resumed` would
+  // then re-open the prompt the moment the player spawns something new, about
+  // an organism they just created.
+  //
+  // After the loop, never inside it: one delta batch can carry a tile emptying
+  // and another filling, so the running total may dip through 0 mid-update.
+  if (game.ownedCount === 0) game.resumed = false;
+};
+
+/**
+ * Drop everything tied to the previous connection. Cumulative state (tile
+ * counts, population history) would otherwise splice the old session's data
+ * onto the new one. playerID survives: it is only replaced once the new init
+ * message arrives, so the marker layer keeps colouring our organisms correctly
+ * in the meantime.
+ */
+export const resetForReconnect = () => {
+  game.tick = 0;
+  game.stats = null;
+  game.populationHistory = [];
+  game.ownedCount = 0;
+  ownedTiles.clear();
+
+  game.picking = false;
+  game.spawnAt = null;
+  game.endLineageOpen = false;
+
+  clearPredict();
+  clearFollow();
 };
 
 /** Apply a shared frame's stats + population history. Both keyframes and

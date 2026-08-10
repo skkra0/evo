@@ -11,6 +11,7 @@
     (
       {
         connecting: { label: "Connecting", dot: "bg-warning" },
+        reconnecting: { label: "Reconnecting", dot: "bg-warning" },
         open: { label: "Live", dot: "bg-success" },
         closed: { label: "Offline", dot: "bg-danger" },
       } as const
@@ -88,10 +89,26 @@
 </div>
 
 <div class="fixed top-4 right-4 z-20">
-  <Button onclick={() => (game.joinOpen = true)} disabled={game.connection !== "open"}>
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-    </svg>
-    Spawn organism
-  </Button>
+  {#if game.ownedCount > 0}
+    <!-- With a lineage running, the only spawn route is to end it first —
+         otherwise a player could stack unlimited genomes on one map. -->
+    <Button
+      variant="outline"
+      onclick={() => (game.endLineageOpen = true)}
+      disabled={game.connection !== "open"}
+    >
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+      </svg>
+      End lineage
+      <span class="font-mono text-xs text-ink-muted">{game.ownedCount}</span>
+    </Button>
+  {:else}
+    <Button onclick={() => (game.joinOpen = true)} disabled={game.connection !== "open"}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+      </svg>
+      Spawn organism
+    </Button>
+  {/if}
 </div>
