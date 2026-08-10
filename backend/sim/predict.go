@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"math"
@@ -74,7 +74,7 @@ func RunPredict(resources [][]Resources, payload PredictPayload) PredictResult {
 		result.Error = "invalid coordinates"
 		return result
 	}
-	if err := payload.Stats.validateOnJoin(); err != nil {
+	if err := payload.Stats.ValidateOnJoin(); err != nil {
 		result.Error = "invalid genes"
 		return result
 	}

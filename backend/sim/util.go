@@ -1,4 +1,4 @@
-package main
+package sim
 
 func clampInt(v, lo, hi int) int {
 	if v < lo {

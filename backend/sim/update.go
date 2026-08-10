@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"encoding/json"
@@ -9,11 +9,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// periodicKeyframeInterval forces a full frame every N ticks (30s at 2 Hz).
-// Gap detection in Player.update already resyncs any connection it can see
-// falling behind, so this is defense in depth: it bounds how long a bug in the
-// diff/apply path could keep a client's view wrong before it self-corrects.
-const periodicKeyframeInterval = 60
+// Send a full frame every PeriodicKeyframeInterval ticks to correct client views
+const PeriodicKeyframeInterval = 60
 
 type FollowPayload struct {
 	Coord    *Coord   `json:"coord"`
@@ -73,7 +70,7 @@ func selectSharedFrame(wv *WorldView, lastSentTick uint64) *websocket.PreparedMe
 		// New connection, or a gap wider than the single tick of lookback the
 		// world keeps. Only a full frame can resync.
 		return wv.sharedKeyframe
-	case wv.tick%periodicKeyframeInterval == 0:
+	case wv.tick%PeriodicKeyframeInterval == 0:
 		// Safety net: bounds how long any undetected divergence can persist.
 		// Same precomputed frame for everyone, so it costs nothing extra.
 		return wv.sharedKeyframe

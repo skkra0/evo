@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"testing"
@@ -41,8 +41,8 @@ func TestSelectSharedFrame(t *testing.T) {
 		// Can happen if a connection somehow reads a stale view; a delta would
 		// be nonsense here, so it must resync.
 		{"world behind the connection falls back to a keyframe", 4, 9, wantKey},
-		{"periodic interval forces a keyframe", periodicKeyframeInterval, periodicKeyframeInterval - 1, wantKey},
-		{"tick just after the interval resumes deltas", periodicKeyframeInterval + 1, periodicKeyframeInterval, wantDel},
+		{"periodic interval forces a keyframe", PeriodicKeyframeInterval, PeriodicKeyframeInterval - 1, wantKey},
+		{"tick just after the interval resumes deltas", PeriodicKeyframeInterval + 1, PeriodicKeyframeInterval, wantDel},
 	}
 
 	for _, tc := range cases {

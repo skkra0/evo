@@ -1,4 +1,4 @@
-package main
+package sim
 
 import "math/rand/v2"
 
@@ -55,8 +55,8 @@ func generateResources(w int, l int) [][]Resources {
 		resources[i] = make([]Resources, w)
 		for j := range w {
 			resources[i][j] = Resources{
-				Nutrition: nutr.eval(float64(j), float64(i))*float64(MaxResource-MinResource+1) + float64(MinResource),
-				Water:     water.eval(float64(j), float64(i))*float64(MaxResource-MinResource+1) + float64(MinResource),
+				Nutrition: nutr.eval(float64(j), float64(i))*float64(MaxResource-MinResource) + float64(MinResource),
+				Water:     water.eval(float64(j), float64(i))*float64(MaxResource-MinResource) + float64(MinResource),
 			}
 		}
 	}

@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"fmt"
@@ -54,6 +54,26 @@ type TickStats struct {
 func NewWorld(ID int, worldWidth int, worldHeight int) World {
 	return World{
 		baseWorld:    newBaseWorld(generateResources(worldWidth, worldHeight), 0),
+		ID:           ID,
+		orgsByPlayer: map[PlayerID]OrgIDSet{},
+		actions:      make(chan Action),
+		latestView:   atomic.Pointer[WorldView]{},
+		killPlayer:   make(chan PlayerID),
+	}
+}
+
+func NewIdealWorld(ID int, worldWidth int, worldHeight int) World {
+	resources := make([][]Resources, 0, worldHeight)
+	row := make([]Resources, 0, worldWidth)
+	for range worldWidth {
+		row = append(row, Resources{Nutrition: 10, Water: 10})
+	}
+	for range worldHeight {
+		resources = append(resources, row)
+	}
+
+	return World{
+		baseWorld:    newBaseWorld(resources, 0),
 		ID:           ID,
 		orgsByPlayer: map[PlayerID]OrgIDSet{},
 		actions:      make(chan Action),
@@ -210,4 +230,8 @@ func (w *World) killOrgsByPlayer(p PlayerID) {
 		delete(w.orgs, id)
 	}
 	delete(w.orgsByPlayer, p)
+}
+
+func (w *World) SendAction(action Action) {
+	w.actions <- action
 }

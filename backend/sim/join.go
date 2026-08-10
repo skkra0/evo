@@ -1,8 +1,7 @@
-package main
+package sim
 
 import (
 	"errors"
-	"fmt"
 )
 
 type JoinPayload struct {
@@ -13,13 +12,11 @@ type JoinPayload struct {
 }
 
 func (ja JoinPayload) Apply(w *World) error {
-
-	fmt.Printf("join action: %+v\n", ja)
 	if ja.X < 0 || ja.X >= w.width || ja.Y < 0 || ja.Y >= w.height {
 		return errors.New("invalid coordinates")
 	}
 
-	if err := ja.Stats.validateOnJoin(); err != nil {
+	if err := ja.Stats.ValidateOnJoin(); err != nil {
 		return err
 	}
 
@@ -36,7 +33,7 @@ func (ja JoinPayload) Apply(w *World) error {
 		X:         ja.X,
 		Y:         ja.Y,
 	}
-	fmt.Printf("Adding organism %+v\n", o)
+	// fmt.Printf("Adding organism %+v\n", o)
 
 	w.placeOrg(o)
 

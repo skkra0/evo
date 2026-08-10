@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"errors"
@@ -113,7 +113,7 @@ func (g Genes) baseResourceCost() float64 {
 	return float64(g.Metabolism)*g.metabolismDamper() + float64(g.Aggression)*0.2
 }
 
-func (g Genes) validateOnJoin() error {
+func (g Genes) ValidateOnJoin() error {
 	var errs []error
 	for k, v := range g.values() {
 		if v <= 0 {
