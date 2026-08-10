@@ -47,7 +47,11 @@ func maxGeneOnJoin(g string) int {
 	return 10
 }
 
-func (g Genes) valuesPtr() map[string]*int {
+// valuesPtr must take a pointer receiver: with a value receiver the returned
+// pointers address the method's own copy of g, so every write through them is
+// discarded. That is exactly what made offspring perfect clones of their
+// parent — the mutation rolls happened, then went nowhere.
+func (g *Genes) valuesPtr() map[string]*int {
 	return map[string]*int{
 		"aggression":       &g.Aggression,
 		"initialResources": &g.InitialResources,

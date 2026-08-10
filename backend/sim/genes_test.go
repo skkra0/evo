@@ -2,6 +2,73 @@ package sim
 
 import "testing"
 
+// Offspring used to be exact clones: valuesPtr had a value receiver, so the
+// mutation rolls were written into a discarded copy. Nothing failed — the sim
+// ran, organisms reproduced, and there was simply no variation for selection
+// to act on. These tests assert per-gene that mutation reaches the returned
+// genome, which is what makes the silent-clone failure visible.
+//
+// The sampling is statistical because the mutation RNG isn't seeded yet. Each
+// draw leaves a gene unchanged 60% of the time, and 90% for the two halved
+// genes, so over this many samples a gene that never moves is not bad luck.
+const mutationSamples = 500
+
+func TestMakeOffspringGenesMutatesEveryGene(t *testing.T) {
+	parent := Genes{
+		Aggression: 5, InitialResources: 5, Metabolism: 5,
+		MaxHPGrowth: 5, Offspring: 5, WaterPreference: 5,
+	}
+
+	moved := make(map[string]bool, len(parent.values()))
+	for range mutationSamples {
+		child := parent.makeOffspringGenes()
+		for name, before := range parent.values() {
+			if child.values()[name] != before {
+				moved[name] = true
+			}
+		}
+	}
+
+	for name := range parent.values() {
+		if !moved[name] {
+			t.Errorf("gene %q never changed across %d offspring", name, mutationSamples)
+		}
+	}
+}
+
+// Mutation may drive a gene down, but never below the floor a valid genome has.
+func TestMakeOffspringGenesClampsAtOne(t *testing.T) {
+	parent := Genes{
+		Aggression: 1, InitialResources: 1, Metabolism: 1,
+		MaxHPGrowth: 1, Offspring: 1, WaterPreference: 1,
+	}
+
+	for range mutationSamples {
+		for name, v := range parent.makeOffspringGenes().values() {
+			if v < 1 {
+				t.Fatalf("gene %q mutated to %d, below the floor of 1", name, v)
+			}
+		}
+	}
+}
+
+// The parent reproduces many times; its own genome must not drift.
+func TestMakeOffspringGenesLeavesParentAlone(t *testing.T) {
+	parent := Genes{
+		Aggression: 5, InitialResources: 5, Metabolism: 5,
+		MaxHPGrowth: 5, Offspring: 5, WaterPreference: 5,
+	}
+	want := parent
+
+	for range mutationSamples {
+		parent.makeOffspringGenes()
+	}
+
+	if parent != want {
+		t.Fatalf("parent genome drifted: got %+v, want %+v", parent, want)
+	}
+}
+
 func TestBaseResourceCost(t *testing.T) {
 	baseGenes := Genes{
 		Aggression:       1,
