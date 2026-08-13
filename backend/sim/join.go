@@ -28,8 +28,8 @@ func (ja JoinPayload) Apply(w *World) error {
 		PlayerID:  ja.PID,
 		Genes:     ja.Stats,
 		HP:        ja.Stats.currentMaxHP(0),
-		Nutrition: 5,
-		Water:     5,
+		Nutrition: 3,
+		Water:     3,
 		X:         ja.X,
 		Y:         ja.Y,
 	}

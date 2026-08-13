@@ -28,7 +28,7 @@ const LowMetabolism: Genes = {
 
 const AverageEverything: Genes = {
   metabolism: 5,
-  maxHPGrowth: 15,
+  maxHPGrowth: 8,
   offspring: 2,
   initialResources: 3,
   aggression: 1,

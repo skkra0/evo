@@ -65,7 +65,7 @@ func (o Org) CurrentMaxHP() float64 {
 	return o.Genes.currentMaxHP(o.Growth)
 }
 
-// The point at which
+// The age at which the organism starts to take a HP penalty
 func (o Org) maxAge() int {
 	return 6 + o.Genes.MaxHPGrowth*2
 }
@@ -137,7 +137,7 @@ func (o Org) waterPreferenceStress(tileWater float64) float64 {
 }
 
 func (o Org) metabolismRate() float64 {
-	return max(0.25, float64(o.Genes.Metabolism)/3.0)
+	return float64(o.Genes.Metabolism)
 }
 
 func (o Org) effectiveMetabolismRate() float64 {
@@ -175,7 +175,9 @@ func (o Org) resourceCost() float64 {
 }
 
 func (o Org) getUsableResource(share float64) float64 {
-	return min(float64(o.Genes.Metabolism)*o.Genes.metabolismDamper(), share)
+	// baseExtractionEfficiency := 1.15 // always extract more than burned
+	// return min(float64(o.Genes.Metabolism)*o.Genes.metabolismDamper()*baseExtractionEfficiency, share)
+	return min(o.effectiveMetabolismRate(), share)
 }
 
 func (o *Org) updateStats(input TickInput) {

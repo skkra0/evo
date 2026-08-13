@@ -107,14 +107,17 @@ func (g Genes) makeOffspringGenes() Genes {
 	return newGenes
 }
 
-// multiplier that scales effective metabolism down as MaxHPGrowth rises:
-// 1.0 at MaxHPGrowth<=1, linearly down to 0.5 at MaxHPGrowth=20, clamped beyond.
+// =1.0 for MaxHPGrowth <= 8, scales linearly down to 0.5 at MaxHPGrowth=20
 func (g Genes) metabolismDamper() float64 {
-	return clampFloat64(1.0-0.5*(float64(g.MaxHPGrowth)-1.0)/19.0, 0.5, 1.0)
+	maxHP := 20
+	return clampFloat64(-0.5*(float64(g.MaxHPGrowth)-maxLowHP)/float64(maxHP-maxLowHP)+1.0, 0.5, 1.0)
 }
 
 func (g Genes) baseResourceCost() float64 {
-	return float64(g.Metabolism)*g.metabolismDamper() + float64(g.Aggression)*0.2
+	m := float64(g.Metabolism)
+	// with math.Pow(m, (exp. < 1)), as metabolism increases the margin between amount extracted
+	// and amount to survive also increases --> growth and reproduction
+	return math.Pow(m, 0.7)*g.metabolismDamper() + max(0.0, (float64(g.Aggression)-1.0)*0.2)
 }
 
 func (g Genes) ValidateOnJoin() error {
@@ -125,8 +128,8 @@ func (g Genes) ValidateOnJoin() error {
 		}
 
 		if k == "maxHPGrowth" {
-			if v > 15 {
-				errs = append(errs, errors.New("maxHPGrowth should be at most 15"))
+			if v > 20 {
+				errs = append(errs, errors.New("maxHPGrowth should be at most 20"))
 			}
 		} else {
 			if v > 10 {
